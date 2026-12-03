@@ -49,6 +49,13 @@ data class YtPlaylistInfo(
     val entries: List<YtPlaylistEntry>
 )
 
+data class YtPlaylistCard(
+    val playlistId: String,
+    val title: String,
+    val subtitle: String,
+    val thumbnailUrl: String
+)
+
 object YtStreamHelper {
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -546,12 +553,79 @@ else:
         }.apply { name = "YtBrowse"; start() }
     }
 
+    /** Song-version resolve cache; keeps nulls so failures are not retried. */
+    private val songResolveCache = ConcurrentHashMap<String, YtPlaylistEntry?>()
+
+    /**
+     * Resolve the YouTube Music "song" version (official audio, square album
+     * art) of a playlist entry. Playlist rows usually point at the music
+     * video; the song version lives under a different videoId. Returns null
+     * when no confident song row matches (the caller keeps the original).
+     */
+    fun resolveSongVersionBlocking(videoId: String, title: String, artist: String): YtPlaylistEntry? {
+        if (videoId.isBlank() || title.isBlank()) return null
+        val cacheKey = "$videoId|$title"
+        if (songResolveCache.containsKey(cacheKey)) return songResolveCache[cacheKey]
+        val found = try {
+            val body = JSONObject().apply {
+                put("context", musicContext())
+                put("query", "$title $artist".trim())
+                put("params", "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D")
+            }
+            val response = postMusic("search", body)
+            val wanted = normalizeMatchKey(title)
+            val wantedArtist = normalizeMatchKey(artist)
+            val items = mutableListOf<JSONObject>()
+            collectObjects(response, "musicResponsiveListItemRenderer", items)
+            var match: YtPlaylistEntry? = null
+            for (item in items) {
+                val rowTitle = musicFlexText(item, 0)
+                if (normalizeMatchKey(rowTitle) != wanted) continue
+                val rowVideoId = findFirstString(item, "videoId").orEmpty()
+                if (rowVideoId.length != 11 || rowVideoId == videoId) continue
+                val rowSub = musicFlexText(item, 1)
+                val rowArtist = rowSub.substringBefore("•").trim()
+                if (wantedArtist.isNotEmpty()) {
+                    val have = normalizeMatchKey(rowArtist)
+                    if (!have.contains(wantedArtist) && !wantedArtist.contains(have)) continue
+                }
+                val parts = rowSub.split("•").map { it.trim() }
+                val album = parts.getOrNull(1).orEmpty().takeIf { !looksLikeDuration(it) && it.isNotBlank() } ?: ""
+                val duration = parseDurationSeconds(parts.getOrNull(2).orEmpty())
+                match = YtPlaylistEntry(
+                    videoId = rowVideoId,
+                    title = rowTitle,
+                    artist = rowArtist.ifBlank { artist },
+                    durationSeconds = duration,
+                    thumbnailUrl = musicThumbnail(item, rowVideoId),
+                    album = album
+                )
+                break
+            }
+            match
+        } catch (t: Throwable) {
+            AppLogger.w("YT_SONG", "song resolve failed for $videoId", t)
+            null
+        }
+        songResolveCache[cacheKey] = found
+        return found
+    }
+
+    private fun normalizeMatchKey(raw: String): String {
+        return raw.lowercase()
+            .replace(Regex("official\\s*(music\\s*)?(video|mv|audio)"), "")
+            .replace(Regex("(music\\s*video|mv|lyric\\s*video)"), "")
+            .replace(Regex("\\s"), "")
+            .replace(Regex("[^a-z0-9\\u3040-\\u30ff\\u4e00-\\u9fff]"), "")
+    }
+
     fun fetchPlaylist(playlistId: String, onSuccess: (YtPlaylistInfo) -> Unit, onError: (String) -> Unit) {
         val requestedId = playlistId.trim().removePrefix("VL")
         if (requestedId.isEmpty()) {
             onError("Empty playlist")
             return
         }
+        var lastMusicAlert = ""
         Thread {
             try {
                 val fallbackEntries = LinkedHashMap<String, YtPlaylistEntry>()
@@ -577,6 +651,12 @@ else:
                             if (continuation == null) put("browseId", "VL$requestedId") else put("continuation", continuation)
                         }
                         val response = browseMusic(body)
+                        if (lastMusicAlert.isEmpty()) {
+                            findObject(response, "alertRenderer")?.let { alert ->
+                                val text = readJsonText(alert.optJSONObject("text"))
+                                if (text.isNotBlank()) lastMusicAlert = text
+                            }
+                        }
                         collectMusicEntries(response, entries)
                         val next = findPlaylistContinuation(response)
                         continuation = if (next != null && next != continuation) next else null
@@ -585,10 +665,24 @@ else:
                 } catch (t: Throwable) {
                     AppLogger.w("YT_PLAYLIST", "music metadata failed", t)
                 }
+                // Curated ids (RDCLAK5uy_…) sometimes refuse the VL prefix;
+                // retry with the raw id before giving up.
+                if (entries.isEmpty() && fallbackEntries.isEmpty()) {
+                    try {
+                        val raw = browseMusic(JSONObject().apply {
+                            put("context", musicContext())
+                            put("browseId", requestedId)
+                        })
+                        if (title.isBlank()) title = extractPlaylistTitle(raw)
+                        collectMusicEntries(raw, entries)
+                    } catch (t: Throwable) {
+                        AppLogger.w("YT_PLAYLIST", "raw browse failed", t)
+                    }
+                }
 
                 val chosen = if (entries.isNotEmpty()) entries else fallbackEntries
                 if (chosen.isEmpty()) {
-                    onError("No tracks found")
+                    onError(lastMusicAlert.ifBlank { "No tracks found" })
                 } else {
                     if (title.isBlank() || looksLikeDuration(title)) {
                         title = chosen.values.firstOrNull()?.album.orEmpty()
@@ -599,6 +693,119 @@ else:
                 onError(t.message ?: "Playlist fetch failed")
             }
         }.apply { name = "YtPlaylist"; start() }
+    }
+
+    /**
+     * Search YouTube Music for curated "Presenting <artist>" playlists
+     * (RDCLAK5uy_…). The playlists filter keeps the result list playlist-only.
+     */
+    fun searchPresentingPlaylists(query: String, onResults: (List<YtPlaylistCard>) -> Unit, onError: (String) -> Unit) {
+        val q = query.trim()
+        if (q.isEmpty()) {
+            onResults(emptyList())
+            return
+        }
+        Thread {
+            try {
+                val body = JSONObject().apply {
+                    put("context", musicContext())
+                    put("query", q)
+                    put("params", "EgeKAQQoAEABagoQAhABIAEoAhgQAg%3D%3D")
+                }
+                val response = postMusic("search", body)
+                val results = LinkedHashMap<String, YtPlaylistCard>()
+                // The dedicated "Presenting …" card shown for artists.
+                val cards = mutableListOf<JSONObject>()
+                collectObjects(response, "musicCardShelfRenderer", cards)
+                for (card in cards) {
+                    val browseId = card.optJSONObject("navigationEndpoint")
+                        ?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+                    val title = readJsonText(card.optJSONObject("title"))
+                    addPlaylistCard(results, browseId, title, "")
+                }
+                // Playlist list items (some artists surface them here too).
+                val items = mutableListOf<JSONObject>()
+                collectObjects(response, "musicResponsiveListItemRenderer", items)
+                for (item in items) {
+                    val browse = findBrowseEndpoint(item) ?: continue
+                    val browseId = browse.optString("browseId").orEmpty()
+                    if (browseId.isEmpty()) continue
+                    val columns = item.optJSONArray("flexColumns") ?: continue
+                    val title = readJsonText(
+                        columns.optJSONObject(0)
+                            ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                            ?.optJSONObject("text")
+                    )
+                    val subtitle = readJsonText(
+                        columns.optJSONObject(1)
+                            ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                            ?.optJSONObject("text")
+                    )
+                    val thumb = findObject(item, "musicThumbnailRenderer")
+                        ?.optJSONObject("thumbnail")?.let { thumbUrl(it) }.orEmpty()
+                    addPlaylistCard(results, browseId, title, subtitle, thumb)
+                }
+                if (results.isEmpty()) {
+                    onError("Presentingプレイリストが見つかりませんでした")
+                } else {
+                    onResults(results.values.toList())
+                }
+            } catch (t: Throwable) {
+                AppLogger.w("YT_PRESENTING", "search failed", t)
+                onError(t.message ?: "検索に失敗しました")
+            }
+        }.apply { name = "YtPresenting"; start() }
+    }
+
+    /** Keep curated "Presenting" lists (RDCLAK5uy_…) and drop radio mixes. */
+    private fun addPlaylistCard(
+        results: LinkedHashMap<String, YtPlaylistCard>,
+        rawBrowseId: String,
+        title: String,
+        subtitle: String,
+        thumbnailUrl: String = ""
+    ) {
+        val id = rawBrowseId.removePrefix("VL")
+        if (id.isEmpty()) return
+        val isCurated = id.startsWith("RDCLAK5uy_")
+        val namedPresenting = title.contains("Presenting", ignoreCase = true)
+        if (!isCurated && !namedPresenting) return
+        if (results.containsKey(id)) return
+        results[id] = YtPlaylistCard(
+            playlistId = id,
+            title = title.ifBlank { "Presenting プレイリスト" },
+            subtitle = subtitle,
+            thumbnailUrl = thumbnailUrl
+        )
+    }
+
+    /** First navigationEndpoint→browseEndpoint of a list item. */
+    private fun findBrowseEndpoint(value: JSONObject): JSONObject? {
+        val direct = value.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+        if (direct != null && direct.optString("browseId").isNotBlank()) return direct
+        val keys = value.keys()
+        while (keys.hasNext()) {
+            val child = value.opt(keys.next())
+            if (child is JSONObject) {
+                findBrowseEndpoint(child)?.let { return it }
+            } else if (child is org.json.JSONArray) {
+                for (i in 0 until child.length()) {
+                    val el = child.optJSONObject(i) ?: continue
+                    findBrowseEndpoint(el)?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun thumbUrl(thumbnail: JSONObject): String {
+        val thumbs = thumbnail.optJSONArray("thumbnails") ?: return ""
+        var best = ""
+        for (i in 0 until thumbs.length()) {
+            val url = thumbs.optJSONObject(i)?.optString("url").orEmpty()
+            if (url.isNotBlank()) best = url
+        }
+        return best
     }
 
     private fun musicContext(): JSONObject = JSONObject().apply {

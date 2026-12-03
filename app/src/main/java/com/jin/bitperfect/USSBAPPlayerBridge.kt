@@ -25,10 +25,12 @@ import ussbapkit.module.LyricsResult
 import ussbapkit.module.LyricsState
 import ussbapkit.module.PlaylistImportRequest
 import ussbapkit.module.PlaylistSummary
+import ussbapkit.module.DownloadInfo
 import ussbapkit.module.PlayerBridge
 import ussbapkit.module.PlayerModel
 import ussbapkit.module.StreamQuality
 import ussbapkit.module.Track
+import ussbapkit.module.YouTubePlaylist
 import ussbapkit.module.YouTubeVideo
 import ussbapkit.module.registerPlayerBridge
 import java.util.concurrent.ConcurrentHashMap
@@ -211,7 +213,10 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) { pushPlayerState() }
-        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { pushPlayerState(force = true) }
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            pushPlayerState(force = true)
+            mainHandler.post { pushOutputInfo() }
+        }
         override fun onPlaybackStateChanged(playbackState: Int) { pushPlayerState() }
         override fun onEvents(player: Player, events: Player.Events) { pushPlayerState() }
     }
@@ -256,15 +261,78 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             artist = item.artist,
             album = item.album,
             format = if (isYt) "YT" else format,
-            bitDepth = 0,
-            sampleRate = 0.0,
-            bitrate = 0,
+            bitDepth = specOverrides[id]?.bitDepth ?: 0,
+            sampleRate = specOverrides[id]?.sampleRate ?: 0.0,
+            bitrate = specOverrides[id]?.bitrate ?: 0,
             duration = item.duration / 1000.0,
             trackNumber = item.trackNumber,
             artworkData = null,
             isDownloaded = item.format.startsWith("SECURE_", ignoreCase = true),
             isStreaming = isYt
         )
+    }
+
+    // ------------------------------------------------------------------
+    // Track format specs (sample rate / bit depth / bitrate). Probed from
+    // the file off the UI thread; UNKNOWN on the SIGNAL DECK was caused by
+    // this never being wired to the UI.
+    // ------------------------------------------------------------------
+
+    private data class TrackSpec(val bitDepth: Int = 0, val sampleRate: Double = 0.0, val bitrate: Int = 0)
+
+    private val specOverrides = ConcurrentHashMap<String, TrackSpec>()
+
+    private fun trackIdFor(item: MusicItem): String {
+        val videoId = item.videoIdOrNull() ?: ""
+        return if (videoId.isNotEmpty() && item.format == "YT_STREAM") "yt:$videoId" else "m${item.contentUri.toString().hashCode()}"
+    }
+
+    /** Probe format specs off the UI thread and refresh the Track in the UI. */
+    private fun probeTrackSpec(item: MusicItem) {
+        if (item.format == "YT_STREAM") return
+        val id = trackIdFor(item)
+        val existing = specOverrides[id]
+        if (existing != null && existing.sampleRate > 0) return
+        val scheme = item.contentUri.scheme ?: ""
+        if (scheme != "content" && scheme != "file") return
+        var depth = 0
+        var rate = 0.0
+        try {
+            val extractor = android.media.MediaExtractor()
+            extractor.setDataSource(context, item.contentUri, null)
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                if (fmt.containsKey(android.media.MediaFormat.KEY_SAMPLE_RATE)) {
+                    rate = fmt.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE).toDouble()
+                    if (fmt.containsKey("bits-per-sample")) depth = fmt.getInteger("bits-per-sample")
+                    break
+                }
+            }
+            extractor.release()
+        } catch (_: Throwable) {}
+        var kbps = 0
+        try {
+            val retriever = MediaMetadataRetriever()
+            retriever.setDataSource(context, item.contentUri)
+            val br = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toDoubleOrNull() ?: 0.0
+            kbps = (br / 1000).toInt()
+            retriever.release()
+        } catch (_: Throwable) {}
+        if (rate <= 0 && kbps <= 0) return
+        specOverrides[id] = TrackSpec(depth, rate, kbps)
+        val track = register(item)
+        mainHandler.post { PlayerModel.shared.didUpdateTrackSpec(track) }
+    }
+
+    /** Probe every local file, one at a time, after the library loads. */
+    private fun probeAllTrackSpecs() {
+        bgExecutor.execute {
+            try {
+                db.loadAll().forEach { probeTrackSpec(it) }
+            } catch (t: Throwable) {
+                AppLogger.w("BRIDGE", "spec probe failed", t)
+            }
+        }
     }
 
     private fun MusicItem.videoIdOrNull(): String? {
@@ -366,7 +434,10 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             playlists.clear()
             playlists.addAll(PlaylistStore.load(context))
             val summaries = playlists.map { pl ->
-                PlaylistSummary(id = pl.id.toString(), name = pl.name, trackCount = pl.songs.size, updatedAt = 0.0, sourceID = null)
+                PlaylistSummary(
+                    id = pl.id.toString(), name = pl.name, trackCount = pl.songs.size,
+                    updatedAt = 0.0, sourceID = pl.sourceID.takeIf { it.isNotBlank() }
+                )
             }
             mainHandler.post { PlayerModel.shared.didLoadPlaylists(summaries.let { skip.lib.Array(it) }) }
         }
@@ -449,6 +520,9 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                 val key = httpThumbKey(thumb.toUri())
                 if (cachedArtworkUri(key) == null) prefetchArtwork(key, thumb)
             }
+            // Fill in sample rate / bit depth / bitrate for every local file
+            // so the SIGNAL DECK verdict turns from UNKNOWN into a real one.
+            probeAllTrackSpecs()
         }
     }
 
@@ -625,8 +699,22 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     // ------------------------------------------------------------------
 
     override fun searchYouTube(query: String) {
+        searchYouTubeInternal(query, mode = "normal")
+    }
+
+    override fun searchYouTube(query: String, mode: String) {
+        searchYouTubeInternal(query, mode)
+    }
+
+    private fun searchYouTubeInternal(query: String, mode: String) {
+        val base = { results: List<YtSearchItem> ->
+            val filtered = if (mode == "artist") {
+                results.filter { it.uploader.contains(query, ignoreCase = true) }
+            } else results
+            filtered
+        }
         YtSearchHelper.search(query, onResults = { results ->
-            val videos = results.map { item ->
+            val videos = base(results).map { item ->
                 val videoId = YtUrlParser.parse(item.url).videoId.ifEmpty { item.url.substringAfter("v=").take(11) }
                 YouTubeVideo(
                     id = videoId,
@@ -636,9 +724,28 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                     thumbnailURL = item.thumbnailUrl.takeIf { it.isNotEmpty() }
                 )
             }
-            mainHandler.post { PlayerModel.shared.didReceiveYouTubeResults(skip.lib.Array(videos), null) }
+            val error = if (videos.isEmpty() && mode == "artist") "「$query」のチャンネルの動画が見つかりませんでした" else null
+            mainHandler.post {
+                PlayerModel.shared.didReceiveYouTubeResults(skip.lib.Array(videos), error)
+            }
         }, onError = { msg ->
             mainHandler.post { PlayerModel.shared.didReceiveYouTubeResults(skip.lib.Array(emptyList<YouTubeVideo>()), msg) }
+        })
+    }
+
+    override fun searchYouTubePlaylists(query: String) {
+        YtStreamHelper.searchPresentingPlaylists(query, onResults = { cards ->
+            val playlists = cards.map { card ->
+                YouTubePlaylist(
+                    id = card.playlistId,
+                    title = card.title,
+                    subtitle = card.subtitle,
+                    thumbnailURL = card.thumbnailUrl.takeIf { it.isNotBlank() }
+                )
+            }
+            mainHandler.post { PlayerModel.shared.didReceiveYouTubePlaylists(skip.lib.Array(playlists), null) }
+        }, onError = { msg ->
+            mainHandler.post { PlayerModel.shared.didReceiveYouTubePlaylists(skip.lib.Array(emptyList<YouTubePlaylist>()), msg) }
         })
     }
 
@@ -699,6 +806,9 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                 StreamHistoryStore.add(context, StreamHistoryStore.Entry(url, result.title, result.uploader, result.thumbnailUrl))
                 SearchRecommendationStore.recordPlay(context, result.title, result.uploader)
                 val videoId = result.videoId.ifEmpty { YtUrlParser.parse(url).videoId }
+        // YouTube reports the audio sample rate of the selected format in
+        // the player response; use it so the verdict chip has a real source.
+        val ytRate = Regex("\"audioSampleRate\"\\s*:\\s*(\\d+)").find(result.fullJson)?.groupValues?.get(1)?.toIntOrNull() ?: 0
                 prefetchArtwork(videoId, result.thumbnailUrl)
                 val track = register(
                     MusicItem(
@@ -709,7 +819,8 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                         format = "YT_STREAM"
                     )
                 )
-                PlayerModel.shared.didUpdatePlayback(track, true, 0.0, result.durationSeconds.toDouble(), false)
+                if (ytRate > 0) specOverrides[track.id] = TrackSpec(0, ytRate.toDouble(), result.bestBitrate / 1000)
+        PlayerModel.shared.didUpdatePlayback(track, true, 0.0, result.durationSeconds.toDouble(), false)
                 PlayerModel.shared.didUpdateQueue(skip.lib.Array(emptyList<Track>()))
             }
         }, onError = { msg -> mainHandler.post { toast(msg) } })
@@ -743,7 +854,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             val pl = Playlist(System.currentTimeMillis(), named, mutableListOf())
             synchronized(playlists) { playlists.add(0, pl) }
             savePlaylists()
-            val summary = PlaylistSummary(id = pl.id.toString(), name = pl.name, trackCount = 0, updatedAt = 0.0, sourceID = null)
+            val summary = PlaylistSummary(id = pl.id.toString(), name = pl.name, trackCount = 0, updatedAt = 0.0, sourceID = pl.sourceID.takeIf { it.isNotBlank() })
             mainHandler.post {
                 pushPlaylists()
                 completion(summary)
@@ -801,9 +912,66 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
 
     private fun pushPlaylists() {
         val summaries = synchronized(playlists) {
-            playlists.map { pl -> PlaylistSummary(id = pl.id.toString(), name = pl.name, trackCount = pl.songs.size, updatedAt = 0.0, sourceID = null) }
+            playlists.map { pl ->
+                PlaylistSummary(
+                    id = pl.id.toString(), name = pl.name, trackCount = pl.songs.size,
+                    updatedAt = 0.0, sourceID = pl.sourceID.takeIf { it.isNotBlank() }
+                )
+            }
         }
         PlayerModel.shared.didLoadPlaylists(summaries.let { skip.lib.Array(it) })
+    }
+
+    /** Re-fetch a YouTube playlist and append the tracks it gained. */
+    override fun refreshPlaylist(id: String) {
+        bgExecutor.execute {
+            val pl = synchronized(playlists) { playlists.firstOrNull { it.id.toString() == id } }
+            if (pl == null) {
+                mainHandler.post { toast("プレイリストが見つかりません") }
+                return@execute
+            }
+            if (pl.sourceID.isBlank()) {
+                mainHandler.post { toast("このプレイリストは更新できません") }
+                return@execute
+            }
+            val playlistId = pl.id
+            val name = pl.name
+            YtStreamHelper.fetchPlaylist(pl.sourceID, onSuccess = { info ->
+                mainHandler.post {
+                    val existing = synchronized(playlists) { playlists.firstOrNull { it.id == playlistId } }
+                    if (existing == null) return@post
+                    val known = existing.songs.map { it.videoIdOrNull() ?: it.contentUri.toString() }.toHashSet()
+                    var added = 0
+                    for (entry in info.entries) {
+                        // Prefer the official song version over the MV row.
+                        val song = YtStreamHelper.resolveSongVersionBlocking(entry.videoId, entry.title, entry.artist) ?: entry
+                        val uriText = "https://www.youtube.com/watch?v=${song.videoId}"
+                        if (!known.add(uriText)) continue
+                        existing.songs.add(
+                            MusicItem(
+                                id = song.videoId.hashCode().toLong(),
+                                title = song.title,
+                                artist = song.artist,
+                                album = name,
+                                trackNumber = 0,
+                                duration = song.durationSeconds * 1000L,
+                                contentUri = uriText.toUri(),
+                                albumArtUri = song.thumbnailUrl.takeIf { it.isNotBlank() }?.toUri(),
+                                format = "YT_STREAM"
+                            )
+                        )
+                        added++
+                    }
+                    if (added > 0) {
+                        savePlaylists()
+                        pushPlaylists()
+                    }
+                    toast(if (added > 0) "${added}曲を追加しました" else "更新はありません")
+                }
+            }, onError = { msg ->
+                mainHandler.post { toast("更新失敗: $msg") }
+            })
+        }
     }
 
     // ------------------------------------------------------------------
@@ -816,10 +984,11 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         val collectionId = parsed.playlistId
         when (parsed.type) {
             YtParsedUrl.Type.WATCH -> {
-                if (collectionId.startsWith("RD")) {
+                // A seedless RD list (Presenting … etc.) is a real playlist.
+                if (collectionId.startsWith("RD") && parsed.videoId.length == 11) {
                     preparePlaylistImport(sourceID = collectionId, videoID = parsed.videoId, mix = true)
-                } else if (collectionId.startsWith("PL") || collectionId.startsWith("OLAK5uy_")) {
-                    preparePlaylistImport(sourceID = collectionId, videoID = parsed.videoId, mix = false)
+                } else if (collectionId.isNotEmpty()) {
+                    preparePlaylistImport(sourceID = collectionId, videoID = parsed.videoId.takeIf { it.length == 11 }, mix = false)
                 } else {
                     mainHandler.post { playStreamUrl("https://www.youtube.com/watch?v=${parsed.videoId}") }
                 }
@@ -877,7 +1046,9 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
 
     override fun confirmPlaylistImport(request: PlaylistImportRequest, download: Boolean) {
         bgExecutor.execute {
-            val songs = request.videos.map { video ->
+            mainHandler.post { PlayerModel.shared.didUpdatePlaylistImportProgress("曲情報を確認しています…") }
+            val videos = resolveSongVersions(request)
+            val songs = videos.map { video ->
                 MusicItem(
                     id = video.id.hashCode().toLong(),
                     title = video.title,
@@ -890,7 +1061,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                     format = "YT_STREAM"
                 )
             }
-            if (songs.count == 0) {
+            if (songs.size == 0) {
                 mainHandler.post { PlayerModel.shared.didReceivePlaylistImport(null) }
                 return@execute
             }
@@ -905,50 +1076,126 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                     "$clean ($suffix)"
                 }
             }
-            val pl = Playlist(System.currentTimeMillis(), name, songs.toMutableList())
+            val pl = Playlist(System.currentTimeMillis(), name, songs.toMutableList(), request.sourceID)
             synchronized(playlists) { playlists.add(0, pl) }
             savePlaylists()
             mainHandler.post { pushPlaylists() }
             if (download) {
                 mainHandler.post { PlayerModel.shared.didUpdatePlaylistImportProgress("ダウンロードを開始します…") }
-                songs.forEachIndexed { index, song ->
-                    val video = request.videos[index]
-                    YtStreamHelper.fetchAndPlay(song.contentUri.toString(), onSuccess = { result ->
-                        val quality = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE).getInt("download_quality", 0)
-                        SecureDownloadManager.download(
-                            context, result, song.contentUri.toString(), video = false, quality = quality,
-                            onProgress = { progress ->
-                                mainHandler.post {
-                                    PlayerModel.shared.didUpdateDownloadProgress(video.id, progress / 100.0, null)
-                                    PlayerModel.shared.didUpdatePlaylistImportProgress("ダウンロード中 ${index + 1}/${songs.count}曲…")
-                                }
-                            },
-                            onDone = { entry ->
-                                mainHandler.post {
-                                    PlayerModel.shared.didUpdateDownloadProgress(video.id, null, null)
-                                    PlayerModel.shared.didUpdatePlaylistImportProgress("ダウンロード中 ${index + 1}/${songs.count}曲…")
-                                    if (index == songs.count - 1) {
-                                        PlayerModel.shared.didUpdatePlaylistImportProgress(null)
-                                        reloadLibrary()
-                                        toast("「$name」に${songs.count}曲を追加しました")
-                                    }
-                                }
-                            },
-                            onError = { msg ->
-                                mainHandler.post {
-                                    PlayerModel.shared.didUpdateDownloadProgress(video.id, null, msg)
-                                    PlayerModel.shared.didUpdatePlaylistImportProgress(null)
-                                }
-                            }
-                        )
-                    }, onError = { msg ->
-                        mainHandler.post { PlayerModel.shared.didUpdateDownloadProgress(video.id, null, msg) }
-                    }, enrichMetadata = false)
-                }
+                runBoundedPlaylistDownload(videos, songs, name)
             } else {
                 mainHandler.post {
                     PlayerModel.shared.didUpdatePlaylistImportProgress(null)
-                    toast("「$name」に${songs.count}曲を追加しました")
+                    toast("「$name」に${songs.size}曲を追加しました")
+                }
+            }
+        }
+    }
+
+    /**
+     * Playlist rows usually point at the music video; look each one up in
+     * the YouTube Music song catalog so imports get the official audio
+     * version (clean titles, square album art, correct durations).
+     */
+    private fun resolveSongVersions(request: PlaylistImportRequest): List<YouTubeVideo> {
+        val total = request.videos.count
+        if (total == 0) return emptyList()
+        val results = arrayOfNulls<YouTubeVideo>(total)
+        val remaining = java.util.concurrent.CountDownLatch(total)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4) { r ->
+            Thread(r, "YtSongResolve").apply { isDaemon = true }
+        }
+        request.videos.forEachIndexed { index, video ->
+            pool.execute {
+                try {
+                    val song = YtStreamHelper.resolveSongVersionBlocking(video.id, video.title, video.channel)
+                    results[index] = song?.let {
+                        YouTubeVideo(
+                            id = it.videoId,
+                            title = it.title,
+                            channel = it.artist,
+                            duration = it.durationSeconds.toInt().takeIf { d -> d > 0 } ?: video.duration,
+                            thumbnailURL = it.thumbnailUrl.takeIf { t -> t.isNotBlank() } ?: video.thumbnailURL
+                        )
+                    } ?: video
+                } catch (_: Throwable) {
+                    results[index] = video
+                } finally {
+                    remaining.countDown()
+                }
+            }
+        }
+        try {
+            remaining.await(120, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {}
+        pool.shutdownNow()
+        return results.mapIndexed { index, value -> value ?: request.videos[index] }
+    }
+
+    /**
+     * Download the imported tracks through a small worker pool with an
+     * accurate completed-counter. The previous version fired every track at
+     * once: failures queued on the single yt-dlp thread (10s each) and the
+     * progress counter only ended on the last index, so large imports looked
+     * stuck after the first couple of tracks.
+     */
+    private fun runBoundedPlaylistDownload(videos: List<YouTubeVideo>, songs: List<MusicItem>, name: String) {
+        val total = songs.size
+        if (total == 0) return
+        val quality = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE).getInt("download_quality", 0)
+        val nextIndex = java.util.concurrent.atomic.AtomicInteger(0)
+        val finished = java.util.concurrent.atomic.AtomicInteger(0)
+        val lanes = 2
+        fun reportDone() {
+            val done = finished.incrementAndGet()
+            mainHandler.post {
+                if (done >= total) {
+                    PlayerModel.shared.didUpdatePlaylistImportProgress(null)
+                    reloadLibrary()
+                    toast("「$name」に${total}曲を追加しました")
+                } else {
+                    PlayerModel.shared.didUpdatePlaylistImportProgress("ダウンロード中 $done/${total}曲…")
+                }
+            }
+        }
+        repeat(lanes) {
+            bgExecutor.execute {
+                while (true) {
+                    val index = nextIndex.getAndIncrement()
+                    if (index >= total) return@execute
+                    val song = songs[index]
+                    val video = videos[index]
+                    YtStreamHelper.fetchAndPlay(
+                        song.contentUri.toString(),
+                        onSuccess = { result ->
+                            SecureDownloadManager.download(
+                                context, result, song.contentUri.toString(), video = false, quality = quality,
+                                onProgress = { progress ->
+                                    mainHandler.post {
+                                        PlayerModel.shared.didUpdateDownloadProgress(video.id, progress / 100.0, null)
+                                        PlayerModel.shared.didUpdatePlaylistImportProgress("ダウンロード中 ${finished.get()}/${total}曲…")
+                                    }
+                                },
+                                onDone = { entry ->
+                                    mainHandler.post { PlayerModel.shared.didUpdateDownloadProgress(video.id, null, null) }
+                                    reportDone()
+                                },
+                                onError = { msg ->
+                                    mainHandler.post {
+                                        PlayerModel.shared.didUpdateDownloadProgress(video.id, null, msg)
+                                        reportDone()
+                                    }
+                                }
+                            )
+                        },
+                        onError = { msg ->
+                            mainHandler.post {
+                                PlayerModel.shared.didUpdateDownloadProgress(video.id, null, msg)
+                                reportDone()
+                            }
+                        },
+                        enrichMetadata = false
+                    )
                 }
             }
         }
@@ -956,6 +1203,44 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
 
     override fun cancelPlaylistImport() {
         PlayerModel.shared.didReceivePlaylistImport(null)
+    }
+
+    // ------------------------------------------------------------------
+    // Download management
+    // ------------------------------------------------------------------
+
+    private fun downloadTrackId(entry: SecureDownloadManager.Entry): String {
+        return "m${"secure-download://${entry.id}".toUri().toString().hashCode()}"
+    }
+
+    override fun fetchDownloadList() {
+        bgExecutor.execute {
+            val items = SecureDownloadManager.list(context).map { entry ->
+                DownloadInfo(
+                    id = downloadTrackId(entry),
+                    title = entry.title,
+                    artist = entry.artist,
+                    bytes = entry.bytes.toDouble(),
+                    isVideo = entry.video
+                )
+            }
+            mainHandler.post { PlayerModel.shared.didReceiveDownloadList(skip.lib.Array(items)) }
+        }
+    }
+
+    override fun deleteDownloadIds(ids: skip.lib.Array<String>) {
+        bgExecutor.execute {
+            val idSet = ids.map { it }.toHashSet()
+            var removed = 0
+            SecureDownloadManager.list(context).forEach { entry ->
+                if (idSet.contains(downloadTrackId(entry))) {
+                    SecureDownloadManager.delete(context, entry)
+                    removed++
+                }
+            }
+            if (removed > 0) reloadLibrary()
+            mainHandler.post { toast("${removed}件のダウンロードを削除しました") }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1089,21 +1374,35 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     }
 
     private fun pushOutputInfo() {
-        val usbConnected = try {
+        // The bit-perfect HAL is gone: everything plays through the Android
+        // system mixer, so when a USB DAC is attached the mixer resamples
+        // into whatever the DAC runs at. Reflect the real route honestly.
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val usbOutput = try {
+            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
+                it.type == android.media.AudioDeviceInfo.TYPE_USB_DEVICE ||
+                    it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    it.type == android.media.AudioDeviceInfo.TYPE_USB_ACCESSORY
+            }
+        } catch (_: Throwable) { null }
+        val usbConnected = usbOutput != null || try {
             UsbAudioDetect.isConnected(context)
         } catch (_: Throwable) { false }
-        val deviceName = BitPerfectStatus.deviceName
+        val deviceName: String? = usbOutput?.productName?.trim()?.toString()?.takeIf { it.isNotEmpty() }
+            ?: BitPerfectStatus.deviceName.takeIf { it.isNotEmpty() }
         val title = "OUTPUT"
         val detail = when {
-            usbConnected && deviceName.isNotEmpty() -> deviceName
+            usbConnected && deviceName != null -> deviceName
             usbConnected -> "USB DAC"
             else -> "SPEAKER"
         }
         val line = when {
-            usbConnected -> "USB · READY"
+            usbConnected -> "USB · SYSTEM MIXER"
             else -> "SYSTEM OUTPUT"
         }
-        val rate = BitPerfectStatus.sampleRate.takeIf { it > 0 }?.toDouble() ?: 48000.0
+        val rate = BitPerfectStatus.sampleRate.takeIf { it > 0 }?.toDouble()
+            ?: usbOutput?.sampleRates?.maxOrNull()?.takeIf { it > 0 }?.toDouble()
+            ?: 48000.0
         PlayerModel.shared.didUpdateOutput(title = title, detail = detail, line = line, rate = rate, usesPlayerItem = false)
     }
 

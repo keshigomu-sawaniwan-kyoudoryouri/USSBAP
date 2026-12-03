@@ -42,7 +42,12 @@ object YtUrlParser {
             if (playlistId.isNotEmpty()) {
                 if (playlistId.startsWith("RD")) {
                     val seed = mixSeed(playlistId)
-                    return YtParsedUrl(YtParsedUrl.Type.MIX, seed, playlistId)
+                    // Curated lists (RDCLAK5uy_… "Presenting …" etc.) are real
+                    // playlists, not seedless radio mixes; import them as one.
+                    if (seed.isNotEmpty()) {
+                        return YtParsedUrl(YtParsedUrl.Type.MIX, seed, playlistId)
+                    }
+                    return YtParsedUrl(YtParsedUrl.Type.PLAYLIST, "", playlistId)
                 }
                 return YtParsedUrl(YtParsedUrl.Type.PLAYLIST, "", playlistId)
             }

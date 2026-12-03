@@ -78,7 +78,11 @@ class AudioPlaybackService : MediaSessionService() {
     @Volatile private var resumeAfterTransientFocusLoss = false
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            mainHandler.postDelayed({ refreshUsbDeviceDetection() }, 250)
+            mainHandler.postDelayed({
+                refreshUsbDeviceDetection()
+                // The bridge owns the SIGNAL DECK OUTPUT row; keep it fresh.
+                try { USSBAPPlayerBridge.get(applicationContext).onUsbStateChanged() } catch (_: Throwable) {}
+            }, 250)
         }
     }
 

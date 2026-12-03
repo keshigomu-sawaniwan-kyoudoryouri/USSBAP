@@ -135,7 +135,9 @@ object YtSearchHelper {
                 YtSearchItem(
                     url = "https://www.youtube.com/watch?v=$videoId",
                     title = title,
-                    uploader = readText(renderer.optJSONObject("ownerText")),
+                    uploader = readText(renderer.optJSONObject("ownerText"))
+                        .ifBlank { readText(renderer.optJSONObject("longBylineText")) }
+                        .ifBlank { readText(renderer.optJSONObject("shortBylineText")) },
                     durationSeconds = parseDuration(renderer.optJSONObject("lengthText")?.optString("simpleText").orEmpty()),
                     thumbnailUrl = thumbnail.ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
                 )

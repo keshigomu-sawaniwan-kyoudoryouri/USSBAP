@@ -34,7 +34,7 @@ object PlaylistStore {
                         format = s.optString("format", "")
                     ))
                 }
-                result.add(Playlist(obj.optLong("id", 0L), obj.optString("name", ""), songs))
+                result.add(Playlist(obj.optLong("id", 0L), obj.optString("name", ""), songs, obj.optString("sourceID", "")))
             }
             result
         } catch (_: Exception) {
@@ -48,6 +48,7 @@ object PlaylistStore {
             val obj = JSONObject()
             obj.put("id", pl.id)
             obj.put("name", pl.name)
+            obj.put("sourceID", pl.sourceID)
             val songArr = JSONArray()
             pl.songs.forEach { s ->
                 val so = JSONObject()
