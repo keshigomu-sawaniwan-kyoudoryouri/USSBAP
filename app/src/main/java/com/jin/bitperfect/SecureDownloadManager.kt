@@ -78,7 +78,83 @@ object SecureDownloadManager {
     private fun notifyProgress(context:Context,title:String,progress:Int,done:Boolean){val manager=context.getSystemService(NotificationManager::class.java);val channel="signal_downloads";manager.createNotificationChannel(NotificationChannel(channel,"Downloads",NotificationManager.IMPORTANCE_LOW));val notification=NotificationCompat.Builder(context,channel).setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle(if(done)"保存完了" else "ダウンロード中").setContentText(title).setOnlyAlertOnce(true).setOngoing(!done).setProgress(100,progress,false).build();manager.notify(title.hashCode(),notification)}
 
     private data class MediaSelection(val primary:String,val audioExtra:String?=null)
-    private fun downloadFile(context:Context,title:String,url:String,file:File,start:Int,end:Int,onProgress:(Int)->Unit){val resumeAt=file.length();val request=Request.Builder().url(url).apply{if(YtStreamHelper.cookies.isNotEmpty())addHeader("Cookie",YtStreamHelper.cookies);if(resumeAt>0)addHeader("Range","bytes=$resumeAt-")}.build();val response=client.newCall(request).execute();if(!response.isSuccessful)error("Download HTTP ${response.code}");val body=response.body?:error("空のレスポンスです");val append=resumeAt>0&&response.code==206;if(!append&&resumeAt>0)file.delete();val base=if(append)resumeAt else 0L;val total=(body.contentLength()+base).coerceAtLeast(1L);var read=base;var last=-1;body.byteStream().use{input->FileOutputStream(file,append).use{output->val buffer=ByteArray(128*1024);while(true){if(cancelled.get())error("キャンセルしました");while(paused.get()&&!cancelled.get())Thread.sleep(100);val n=input.read(buffer);if(n<0)break;output.write(buffer,0,n);read+=n;val raw=(read*100/total).toInt();val progress=start+(raw*(end-start)/100);onProgress(progress);if(progress/5!=last/5){last=progress;notifyProgress(context,title,progress,false)}}}}}
+    private fun downloadFile(context:Context,title:String,url:String,file:File,start:Int,end:Int,onProgress:(Int)->Unit){
+        if (file.length() == 0L) {
+            // Fresh download: googlevideo throttles a single connection
+            // (~32 KB/s per connection on some routes), so fetch several byte
+            // ranges concurrently and stitch them afterwards.
+            if (downloadParallel(context, title, url, file, start, end, onProgress)) return
+        }
+        val resumeAt=file.length();val request=Request.Builder().url(url).apply{if(YtStreamHelper.cookies.isNotEmpty())addHeader("Cookie",YtStreamHelper.cookies);if(resumeAt>0)addHeader("Range","bytes=$resumeAt-")}.build();val response=client.newCall(request).execute();if(!response.isSuccessful)error("Download HTTP ${response.code}");val body=response.body?:error("空のレスポンスです");val append=resumeAt>0&&response.code==206;if(!append&&resumeAt>0)file.delete();val base=if(append)resumeAt else 0L;val total=(body.contentLength()+base).coerceAtLeast(1L);var read=base;var last=-1;body.byteStream().use{input->FileOutputStream(file,append).use{output->val buffer=ByteArray(128*1024);while(true){if(cancelled.get())error("キャンセルしました");while(paused.get()&&!cancelled.get())Thread.sleep(100);val n=input.read(buffer);if(n<0)break;output.write(buffer,0,n);read+=n;val raw=(read*100/total).toInt();val progress=start+(raw*(end-start)/100);onProgress(progress);if(progress/5!=last/5){last=progress;notifyProgress(context,title,progress,false)}}}}}
+
+    /** Concurrent byte-range download. Returns false when the source does not support ranges. */
+    /** Concurrent byte-range download. Returns false when the source does not support ranges. */
+    private fun downloadParallel(context:Context,title:String,url:String,file:File,start:Int,end:Int,onProgress:(Int)->Unit):Boolean {
+        val headers = okhttp3.Headers.Builder()
+        if (YtStreamHelper.cookies.isNotEmpty()) headers.add("Cookie", YtStreamHelper.cookies)
+        val total: Long = client.newCall(Request.Builder().url(url).headers(headers.build())
+            .addHeader("Range", "bytes=0-0").build()).execute().use { response ->
+            if (response.code != 206) 0L
+            else response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: 0L
+        }
+        if (total < 2L * 1024 * 1024) return false
+        val segments = 8
+        val segFiles = (0 until segments).map { File(file.absolutePath + ".seg$it") }
+        val downloaded = java.util.concurrent.atomic.AtomicLong(0L)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(segments)
+        var ok = true
+        try {
+            val futures = (0 until segments).map { idx ->
+                pool.submit(java.util.concurrent.Callable {
+                    val segStart = idx * total / segments
+                    val segEnd = (idx + 1) * total / segments - 1
+                    val segFile = segFiles[idx]
+                    val resume = segFile.length()
+                    if (resume >= segEnd - segStart + 1) return@Callable
+                    val request = Request.Builder().url(url).headers(headers.build())
+                        .addHeader("Range", "bytes=${segStart + resume}-$segEnd").build()
+                    client.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) error("Download HTTP ${response.code}")
+                        val body = response.body ?: error("空のレスポンスです")
+                        body.byteStream().use { input ->
+                            java.io.FileOutputStream(segFile, resume > 0).use { output ->
+                                val buffer = ByteArray(256 * 1024)
+                                while (true) {
+                                    if (cancelled.get()) error("キャンセルしました")
+                                    while (paused.get() && !cancelled.get()) Thread.sleep(100)
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    output.write(buffer, 0, n)
+                                    val read = downloaded.addAndGet(n.toLong())
+                                    val raw = (read * 100 / total).toInt()
+                                    val progress = start + (raw * (end - start) / 100)
+                                    onProgress(progress)
+                                }
+                            }
+                        }
+                    }
+                })
+            }
+            futures.forEach { it.get() }
+            segFiles.forEachIndexed { idx, seg ->
+                val expected = ((idx + 1) * total / segments - idx * total / segments)
+                if (seg.length() != expected) error("セグメント$idx が不完全です")
+            }
+            java.io.FileOutputStream(file).use { out ->
+                segFiles.forEach { seg -> seg.inputStream().use { it.copyTo(out, 256 * 1024) } }
+            }
+            segFiles.forEach { it.delete() }
+            notifyProgress(context, title, (start + end) / 2, false)
+        } catch (t: Throwable) {
+            ok = false
+            if (cancelled.get()) segFiles.forEach { it.delete() }
+            throw t
+        } finally {
+            pool.shutdownNow()
+        }
+        return ok
+    }
+
     private fun selectMedia(result: YtAudioResult, video: Boolean, quality: Int): MediaSelection {
         if (result.fullJson.isNotEmpty()) try {
             val formats = JSONObject(result.fullJson).optJSONArray("formats")

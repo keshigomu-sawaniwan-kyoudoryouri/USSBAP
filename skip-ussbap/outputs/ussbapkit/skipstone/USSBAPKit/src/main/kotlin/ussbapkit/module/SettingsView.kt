@@ -1,0 +1,922 @@
+package ussbapkit.module
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import skip.lib.*
+
+import skip.ui.*
+import skip.foundation.*
+import skip.model.*
+
+// MARK: - Settings
+
+internal class SettingsView: View {
+    internal var player: PlayerModel
+        get() = _player.wrappedValue
+        set(newValue) {
+            _player.wrappedValue = newValue
+        }
+    internal var _player: skip.ui.Bindable<PlayerModel>
+    private lateinit var dismiss: DismissAction
+
+    private var showPlaybackSettings: Boolean
+        get() = _showPlaybackSettings.wrappedValue
+        set(newValue) {
+            _showPlaybackSettings.wrappedValue = newValue
+        }
+    private var _showPlaybackSettings: skip.ui.State<Boolean>
+    private var showLicenses: Boolean
+        get() = _showLicenses.wrappedValue
+        set(newValue) {
+            _showLicenses.wrappedValue = newValue
+        }
+    private var _showLicenses: skip.ui.State<Boolean>
+    private var showDisclosure: Boolean
+        get() = _showDisclosure.wrappedValue
+        set(newValue) {
+            _showDisclosure.wrappedValue = newValue
+        }
+    private var _showDisclosure: skip.ui.State<Boolean>
+    private var showStreamQuality: Boolean
+        get() = _showStreamQuality.wrappedValue
+        set(newValue) {
+            _showStreamQuality.wrappedValue = newValue
+        }
+    private var _showStreamQuality: skip.ui.State<Boolean>
+
+    override fun body(): View {
+        return ComposeBuilder { composectx: ComposeContext ->
+            ScrollView(showsIndicators = false) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    VStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            header.Compose(composectx)
+
+                            MiniSectionLabel(text = "AUDIO")
+                                .padding(Edge.Set.top, 4.0).Compose(composectx)
+
+                            NeonRowButton(title = "再生設定", detail = player.outputTitle) { -> showPlaybackSettings = true }.Compose(composectx)
+
+                            MiniSectionLabel(text = "YOUTUBE")
+                                .padding(Edge.Set.top, 10.0).Compose(composectx)
+
+                            NeonRowButton(title = "再生音質", detail = player.streamQuality.title) { -> showStreamQuality = true }.Compose(composectx)
+
+                            Text(LocalizedStringKey(stringLiteral = "低 = 48 kbps、中 = 128 kbps、高 = その動画の最高音質（通常 130 kbps 前後）。選択は保存され、再生中のストリームにもすぐ反映されます。64 kbps は YouTube の M4A にはないため、中は 128 kbps にしています。"))
+                                .font(Font.system(size = 10.0))
+                                .foregroundColor(Theme.tertiaryText)
+                                .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+
+                            MiniSectionLabel(text = "アプリケーション情報")
+                                .padding(Edge.Set.top, 10.0).Compose(composectx)
+
+                            appInfo.Compose(composectx)
+
+                            NeonRowButton(title = "技術公表") { -> showDisclosure = true }.Compose(composectx)
+                            NeonRowButton(title = "ライセンス / NOTICE") { -> showLicenses = true }.Compose(composectx)
+
+                            Text(LocalizedStringKey(stringLiteral = "設定には、現在使える項目だけを表示しています。"))
+                                .font(Font.system(size = 10.0))
+                                .foregroundColor(Theme.tertiaryText)
+                                .fixedSize(horizontal = false, vertical = true)
+                                .padding(Edge.Set.top, 10.0).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .padding(Edge.Set.horizontal, 14.0)
+                    .padding(Edge.Set.bottom, 24.0).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .background(Theme.background.ignoresSafeArea())
+            .preferredColorScheme(ColorScheme.dark)
+            .sheet(isPresented = Binding({ _showPlaybackSettings.wrappedValue }, { it -> _showPlaybackSettings.wrappedValue = it })) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    PlaybackSettingsView(player = player).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .sheet(isPresented = Binding({ _showLicenses.wrappedValue }, { it -> _showLicenses.wrappedValue = it })) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    LicensesView(mode = LicensesView.Mode.licenses).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .sheet(isPresented = Binding({ _showDisclosure.wrappedValue }, { it -> _showDisclosure.wrappedValue = it })) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    LicensesView(mode = LicensesView.Mode.disclosure).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .confirmationDialog(LocalizedStringKey(stringLiteral = "YouTube 再生音質"), isPresented = Binding({ _showStreamQuality.wrappedValue }, { it -> _showStreamQuality.wrappedValue = it }), titleVisibility = Visibility.visible, actions = { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    ForEach(StreamQuality.allCases) { quality ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            Button({
+                                val str = LocalizedStringKey.StringInterpolation(literalCapacity = 0, interpolationCount = 0)
+                                str.appendInterpolation(if (quality == player.streamQuality) "✓ " else "")
+                                str.appendInterpolation(quality.title)
+                                str.appendLiteral(" — ")
+                                str.appendInterpolation(quality.detail)
+                                LocalizedStringKey(stringInterpolation = str)
+                            }()) { -> player.streamQuality = quality }.Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+                    Button(LocalizedStringKey(stringLiteral = "キャンセル"), role = ButtonRole.cancel) { ->  }.Compose(composectx)
+                    ComposeResult.ok
+                }
+            }, message = { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    Text(LocalizedStringKey(stringLiteral = "音質はダウンロードに使います。ストリーミングは開始速度を優先して約 96 kbps で再生します。")).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }).Compose(composectx)
+        }
+    }
+
+    @Composable
+    @Suppress("UNCHECKED_CAST")
+    override fun Evaluate(context: ComposeContext, options: Int): kotlin.collections.List<Renderable> {
+        val rememberedshowPlaybackSettings by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showPlaybackSettings) }
+        _showPlaybackSettings = rememberedshowPlaybackSettings
+
+        val rememberedshowLicenses by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showLicenses) }
+        _showLicenses = rememberedshowLicenses
+
+        val rememberedshowDisclosure by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showDisclosure) }
+        _showDisclosure = rememberedshowDisclosure
+
+        val rememberedshowStreamQuality by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showStreamQuality) }
+        _showStreamQuality = rememberedshowStreamQuality
+
+        this.dismiss = EnvironmentValues.shared.dismiss
+
+        return super.Evaluate(context, options)
+    }
+
+    private val header: View
+        get() {
+            return HStack { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    Button(action = { -> dismiss() }, label = { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            Image(systemName = "xmark")
+                                .font(Font.system(size = 15.0, weight = Font.Weight.semibold))
+                                .foregroundColor(Color.white)
+                                .frame(width = 40.0, height = 40.0).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    })
+                    .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+
+                    Spacer().Compose(composectx)
+
+                    Text(LocalizedStringKey(stringLiteral = "設定"))
+                        .font(Font.system(size = 20.0, weight = Font.Weight.semibold))
+                        .foregroundColor(Color.white).Compose(composectx)
+
+                    Spacer().Compose(composectx)
+
+                    Color.clear.frame(width = 40.0, height = 40.0).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .padding(Edge.Set.top, 4.0)
+        }
+
+    private val appInfo: View
+        get() {
+            return VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    Text(LocalizedStringKey(stringLiteral = "USSBAP v1.4.0"))
+                        .font(Font.system(size = 18.0, weight = Font.Weight.bold))
+                        .foregroundColor(Color.white).Compose(composectx)
+                    Text(LocalizedStringKey(stringLiteral = "USB Streaming BitPerfect Audio Player"))
+                        .font(Font.system(size = 12.0))
+                        .foregroundColor(Theme.secondaryText).Compose(composectx)
+                    Text(LocalizedStringKey(stringLiteral = "LOCAL / YOUTUBE STREAM"))
+                        .font(Font.system(size = 10.0, weight = Font.Weight.semibold, design = Font.Design.monospaced))
+                        .foregroundColor(Theme.accent)
+                        .padding(Edge.Set.top, 2.0).Compose(composectx)
+
+                    VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            Text(LocalizedStringKey(stringLiteral = "Build: 12")).Compose(composectx)
+                            Text(LocalizedStringKey(stringLiteral = "Minimum: Android 14 (API 34)")).Compose(composectx)
+                            Text(LocalizedStringKey(stringLiteral = "Audio Engine: ExoPlayer (Media3) / FFmpeg")).Compose(composectx)
+                            Text(LocalizedStringKey(stringLiteral = "License: GPL-3.0")).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .font(Font.system(size = 11.0, design = Font.Design.monospaced))
+                    .foregroundColor(Theme.secondaryText)
+                    .padding(Edge.Set.top, 8.0).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .padding(Edge.Set.bottom, 4.0)
+        }
+
+    private constructor(player: PlayerModel, showPlaybackSettings: Boolean = false, showLicenses: Boolean = false, showDisclosure: Boolean = false, showStreamQuality: Boolean = false, privatep: Nothing? = null) {
+        this._player = skip.ui.Bindable(player)
+        this._showPlaybackSettings = skip.ui.State(showPlaybackSettings)
+        this._showLicenses = skip.ui.State(showLicenses)
+        this._showDisclosure = skip.ui.State(showDisclosure)
+        this._showStreamQuality = skip.ui.State(showStreamQuality)
+    }
+
+    constructor(player: PlayerModel): this(player = player, privatep = null) {
+    }
+}
+
+// MARK: - Playback settings
+
+internal class PlaybackSettingsView: View {
+    internal var player: PlayerModel
+        get() = _player.wrappedValue
+        set(newValue) {
+            _player.wrappedValue = newValue
+        }
+    internal var _player: skip.ui.Bindable<PlayerModel>
+    private lateinit var dismiss: DismissAction
+
+    override fun body(): View {
+        return ComposeBuilder { composectx: ComposeContext ->
+            ScrollView(showsIndicators = false) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    VStack(alignment = HorizontalAlignment.leading, spacing = 14.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            header.Compose(composectx)
+
+                            DeckSectionTitle(text = "OUTPUT").Compose(composectx)
+                            outputCard.Compose(composectx)
+
+                            DeckSectionTitle(text = "PLAYBACK").Compose(composectx)
+                            playbackCard.Compose(composectx)
+
+                            DeckSectionTitle(text = "歌詞").Compose(composectx)
+                            lyricsSizeCard.Compose(composectx)
+
+                            DeckSectionTitle(text = "AI RESTORATION").Compose(composectx)
+                            aiRestorationCard.Compose(composectx)
+
+                            DeckSectionTitle(text = "EQUALIZER").Compose(composectx)
+                            equalizerCard.Compose(composectx)
+
+                            DeckSectionTitle(text = "ANDROID 版の経路").Compose(composectx)
+                            limitationCard.Compose(composectx)
+
+                            Text(LocalizedStringKey(stringLiteral = "EQ オン中は SIGNAL DECK が PROCESSED になり、ビットパーフェクト表示は行いません。"))
+                                .font(Font.system(size = 10.0))
+                                .foregroundColor(Theme.tertiaryText)
+                                .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .padding(Edge.Set.horizontal, 14.0)
+                    .padding(Edge.Set.top, 4.0)
+                    .padding(Edge.Set.bottom, 24.0).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .background(Theme.background.ignoresSafeArea())
+            .preferredColorScheme(ColorScheme.dark).Compose(composectx)
+        }
+    }
+
+    @Composable
+    override fun Evaluate(context: ComposeContext, options: Int): kotlin.collections.List<Renderable> {
+        this.dismiss = EnvironmentValues.shared.dismiss
+
+        return super.Evaluate(context, options)
+    }
+
+    private val header: View
+        get() {
+            return HStack { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    Button(action = { -> dismiss() }, label = { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            Image(systemName = "xmark")
+                                .font(Font.system(size = 15.0, weight = Font.Weight.semibold))
+                                .foregroundColor(Color.white)
+                                .frame(width = 40.0, height = 40.0).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    })
+                    .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+
+                    Spacer().Compose(composectx)
+
+                    Text(LocalizedStringKey(stringLiteral = "再生設定"))
+                        .font(Font.system(size = 20.0, weight = Font.Weight.semibold))
+                        .foregroundColor(Color.white).Compose(composectx)
+
+                    Spacer().Compose(composectx)
+
+                    Color.clear.frame(width = 40.0, height = 40.0).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .padding(Edge.Set.top, 4.0)
+        }
+
+    private val outputCard: View
+        get() {
+            return ShellCard { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    Text(LocalizedStringKey(stringLiteral = "OUTPUT ROUTE"))
+                        .font(Font.system(size = 10.0, weight = Font.Weight.medium, design = Font.Design.monospaced))
+                        .tracking(0.8)
+                        .foregroundColor(Theme.secondaryText).Compose(composectx)
+
+                    Text(LocalizedStringKey(stringLiteral = "SYSTEM AUDIO ROUTE"))
+                        .font(Font.system(size = 18.0, weight = Font.Weight.bold, design = Font.Design.monospaced))
+                        .foregroundColor(Color.white)
+                        .padding(Edge.Set.top, 2.0).Compose(composectx)
+
+                    Text(LocalizedStringKey(stringLiteral = "Android の標準オーディオ経路"))
+                        .font(Font.system(size = 11.0))
+                        .foregroundColor(Theme.secondaryText)
+                        .padding(Edge.Set.top, 2.0).Compose(composectx)
+
+                    Rectangle()
+                        .fill(Theme.hairline)
+                        .frame(height = 1.0)
+                        .padding(Edge.Set.vertical, 10.0).Compose(composectx)
+
+                    infoRow("デバイス", player.outputDetail).Compose(composectx)
+                    infoRow("ACTIVE ROUTE", player.activeRouteText.uppercased()).Compose(composectx)
+                    infoRow("出力レート", player.outputRateText).Compose(composectx)
+                    player.current.sref()?.let { track ->
+                        infoRow("ソース", track.formatLine).Compose(composectx)
+                    }
+                    ComposeResult.ok
+                }
+            }
+        }
+
+    private val playbackCard: View
+        get() {
+            return ShellCard { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    Toggle(isOn = Binding({ _player.wrappedValue.repeatEnabled }, { it -> _player.wrappedValue.repeatEnabled = it })) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Text(LocalizedStringKey(stringLiteral = "リピート"))
+                                        .font(Font.system(size = 13.0, weight = Font.Weight.medium))
+                                        .foregroundColor(Color.white).Compose(composectx)
+                                    Text(LocalizedStringKey(stringLiteral = "キューの最後まで再生したら先頭へ戻る"))
+                                        .font(Font.system(size = 10.0))
+                                        .foregroundColor(Theme.secondaryText).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .tint(Theme.accent).Compose(composectx)
+
+                    Rectangle()
+                        .fill(Theme.hairline)
+                        .frame(height = 1.0)
+                        .padding(Edge.Set.vertical, 8.0).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+        }
+
+    private val lyricsSizeCard: View
+        get() {
+            return ShellCard { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    Text(LocalizedStringKey(stringLiteral = "歌詞の文字サイズ"))
+                        .font(Font.system(size = 13.0, weight = Font.Weight.medium))
+                        .foregroundColor(Color.white).Compose(composectx)
+                    HStack(spacing = 8.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            lyricsSizeButton(label = "小", size = 13.0).Compose(composectx)
+                            lyricsSizeButton(label = "中", size = 15.0).Compose(composectx)
+                            lyricsSizeButton(label = "大", size = 18.0).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+        }
+
+    private fun lyricsSizeButton(label: String, size: Double): View {
+        val selected = player.lyricsFontSize == size
+        return Button(action = { -> player.lyricsFontSize = size }, label = { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                ZStack { ->
+                    ComposeBuilder { composectx: ComposeContext ->
+                        Capsule()
+                            .fill(if (selected) Theme.accent else Theme.tabPill).Compose(composectx)
+                        Text(label)
+                            .font(Font.system(size = 12.0, weight = Font.Weight.medium))
+                            .foregroundColor(if (selected) Color.black else Color.white).Compose(composectx)
+                        ComposeResult.ok
+                    }
+                }
+                .frame(height = 30.0)
+                .frame(maxWidth = Double.infinity).Compose(composectx)
+                ComposeResult.ok
+            }
+        })
+        .buttonStyle(PlainButtonStyle.plain)
+    }
+
+    private val aiRestorationCard: View
+        get() {
+            return ShellCard { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    HStack(alignment = VerticalAlignment.top, spacing = 10.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Text(LocalizedStringKey(stringLiteral = "AI DAU · TEMPORAL"))
+                                        .font(Font.system(size = 13.0, weight = Font.Weight.bold, design = Font.Design.monospaced))
+                                        .foregroundColor(Color.white).Compose(composectx)
+                                    Text(LocalizedStringKey(stringLiteral = "高域レストレーション DSP"))
+                                        .font(Font.system(size = 10.0))
+                                        .foregroundColor(Theme.secondaryText).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                            Spacer().Compose(composectx)
+                            Text(player.aiStatusLabel)
+                                .font(Font.system(size = 10.0, weight = Font.Weight.bold, design = Font.Design.monospaced))
+                                .tracking(0.6)
+                                .foregroundColor(if (player.aiRestorationStatus == AIRestorationStatus.active) Theme.warn else Theme.secondaryText).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+
+                    Toggle(isOn = Binding({ _player.wrappedValue.aiRestorationEnabled }, { it -> _player.wrappedValue.aiRestorationEnabled = it })) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Text(LocalizedStringKey(stringLiteral = "圧縮音源の高域を補正"))
+                                        .font(Font.system(size = 13.0, weight = Font.Weight.medium))
+                                        .foregroundColor(Color.white).Compose(composectx)
+                                    Text(LocalizedStringKey(stringLiteral = "AAC / MP3 / YouTube のみ。FLAC / WAV / ALAC は原音のまま"))
+                                        .font(Font.system(size = 10.0))
+                                        .foregroundColor(Theme.secondaryText).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .tint(Theme.accent)
+                    .padding(Edge.Set.top, 10.0).Compose(composectx)
+
+                    VStack(alignment = HorizontalAlignment.leading, spacing = 4.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            HStack { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Text(LocalizedStringKey(stringLiteral = "STRENGTH"))
+                                        .font(Font.system(size = 10.0, weight = Font.Weight.medium, design = Font.Design.monospaced))
+                                        .tracking(0.8)
+                                        .foregroundColor(Theme.secondaryText).Compose(composectx)
+                                    Spacer().Compose(composectx)
+                                    Text(String(format = "%.0f%%", player.aiStrength * 100))
+                                        .font(Font.system(size = 11.0, weight = Font.Weight.medium, design = Font.Design.monospaced))
+                                        .foregroundColor(Color.white).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                            Slider(value = Binding({ _player.wrappedValue.aiStrength }, { it -> _player.wrappedValue.aiStrength = it }), in_ = 0.0..1.0)
+                                .tint(Theme.accent)
+                                .disabled(!player.aiRestorationEnabled)
+                                .opacity(if (player.aiRestorationEnabled) 1.0 else 0.45).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .padding(Edge.Set.top, 10.0).Compose(composectx)
+
+                    Rectangle()
+                        .fill(Theme.hairline)
+                        .frame(height = 1.0)
+                        .padding(Edge.Set.vertical, 9.0).Compose(composectx)
+
+                    infoRow("MODEL", "DAU TEMPORAL").Compose(composectx)
+                    infoRow("PROCESSOR", player.aiStatusLabel).Compose(composectx)
+                    if (player.aiRestorationStatus == AIRestorationStatus.active) {
+                        infoRow("推論", String(format = "%.1f ms", player.aiInferenceMs)).Compose(composectx)
+                    }
+
+                    Text(LocalizedStringKey(stringLiteral = "AI 補正または EQ オン中は SIGNAL DECK が PROCESSED になります。ビットパーフェクト表示は行いません。"))
+                        .font(Font.system(size = 10.0))
+                        .foregroundColor(Theme.tertiaryText)
+                        .fixedSize(horizontal = false, vertical = true)
+                        .padding(Edge.Set.top, 8.0).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+        }
+
+    private val equalizerCard: View
+        get() {
+            return ShellCard { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    HStack(alignment = VerticalAlignment.top, spacing = 10.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Text(LocalizedStringKey(stringLiteral = "5 BAND EQ"))
+                                        .font(Font.system(size = 13.0, weight = Font.Weight.bold, design = Font.Design.monospaced))
+                                        .foregroundColor(Color.white).Compose(composectx)
+                                    Text(LocalizedStringKey(stringLiteral = "60 / 250 / 1k / 4k / 12k Hz"))
+                                        .font(Font.system(size = 10.0))
+                                        .foregroundColor(Theme.secondaryText).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                            Spacer().Compose(composectx)
+                            Text(player.eqStatusLabel)
+                                .font(Font.system(size = 10.0, weight = Font.Weight.bold, design = Font.Design.monospaced))
+                                .tracking(0.6)
+                                .foregroundColor(if (player.eqApplied) Theme.warn else Theme.secondaryText).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+
+                    Toggle(isOn = Binding({ _player.wrappedValue.eqEnabled }, { it -> _player.wrappedValue.eqEnabled = it })) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Text(LocalizedStringKey(stringLiteral = "イコライザーを有効化"))
+                                        .font(Font.system(size = 13.0, weight = Font.Weight.medium))
+                                        .foregroundColor(Color.white).Compose(composectx)
+                                    Text(LocalizedStringKey(stringLiteral = "ストリーミング / 圧縮音源に適用されます"))
+                                        .font(Font.system(size = 10.0))
+                                        .foregroundColor(Theme.secondaryText).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .tint(Theme.accent)
+                    .padding(Edge.Set.top, 10.0).Compose(composectx)
+
+                    HStack { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            Text(LocalizedStringKey(stringLiteral = "PRESET"))
+                                .font(Font.system(size = 10.0, weight = Font.Weight.medium, design = Font.Design.monospaced))
+                                .tracking(0.8)
+                                .foregroundColor(Theme.secondaryText).Compose(composectx)
+                            Spacer().Compose(composectx)
+                            Menu(content = { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    ForEach(EQPreset.selectable) { preset ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Button(action = { -> player.selectEQPreset(preset) }, label = { ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    if (player.eqPreset == preset) {
+                                                        Label(preset.title, systemImage = "checkmark").Compose(composectx)
+                                                    } else {
+                                                        Text(preset.title).Compose(composectx)
+                                                    }
+                                                    ComposeResult.ok
+                                                }
+                                            }).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }.Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }, label = { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    HStack(spacing = 6.0) { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Text(player.eqPreset.title)
+                                                .font(Font.system(size = 11.0, weight = Font.Weight.bold, design = Font.Design.monospaced)).Compose(composectx)
+                                            Image(systemName = "chevron.up.chevron.down")
+                                                .font(Font.system(size = 9.0, weight = Font.Weight.semibold)).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }
+                                    .foregroundColor(Theme.accent)
+                                    .padding(Edge.Set.horizontal, 10.0)
+                                    .padding(Edge.Set.vertical, 7.0)
+                                    .background(RoundedRectangle(cornerRadius = 8.0, style = RoundedCornerStyle.continuous)
+                                        .fill(Theme.accent.opacity(0.13)))
+                                    .overlay(RoundedRectangle(cornerRadius = 8.0, style = RoundedCornerStyle.continuous)
+                                        .stroke(Theme.accent.opacity(0.35), lineWidth = 1.0)).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .padding(Edge.Set.top, 12.0).Compose(composectx)
+
+                    Rectangle()
+                        .fill(Theme.hairline)
+                        .frame(height = 1.0)
+                        .padding(Edge.Set.vertical, 9.0).Compose(composectx)
+
+                    ForEach(0..<EqualizerBand.count, id = { it }) { index ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            eqBandRow(index).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+
+                    Rectangle()
+                        .fill(Theme.hairline)
+                        .frame(height = 1.0)
+                        .padding(Edge.Set.vertical, 8.0).Compose(composectx)
+
+                    infoRow("AUTO PREAMP", String(format = "%+.1f dB", player.eqPreampDB)).Compose(composectx)
+                    infoRow("適用", if (player.eqApplied) "DSP ACTIVE" else (if (player.eqEnabled) "READY" else "BYPASS")).Compose(composectx)
+
+                    Text(LocalizedStringKey(stringLiteral = "EQ オン中は SIGNAL DECK が PROCESSED になり、ビットパーフェクト表示は行いません。"))
+                        .font(Font.system(size = 10.0))
+                        .foregroundColor(Theme.tertiaryText)
+                        .fixedSize(horizontal = false, vertical = true)
+                        .padding(Edge.Set.top, 8.0).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+        }
+
+    private fun eqBandRow(index: Int): View {
+        val gain = if (player.eqGains.indices.contains(index)) player.eqGains[index] else 0
+        return HStack(spacing = 9.0) { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                Text(EqualizerBand.labels[index])
+                    .font(Font.system(size = 10.0, weight = Font.Weight.semibold, design = Font.Design.monospaced))
+                    .foregroundColor(Theme.secondaryText)
+                    .frame(width = 28.0, alignment = Alignment.leading).Compose(composectx)
+
+                Slider(value = Binding(get = { -> if (player.eqGains.indices.contains(index)) player.eqGains[index] else 0.0 }, set = { it -> player.setEQGain(at = index, value = it) }), in_ = EqualizerBand.range, step = EqualizerBand.step)
+                    .tint(Theme.accent).Compose(composectx)
+
+                Text(String(format = "%+.1f", gain))
+                    .font(Font.system(size = 10.0, weight = Font.Weight.medium, design = Font.Design.monospaced))
+                    .foregroundColor(if (gain == 0) Theme.tertiaryText else Color.white)
+                    .frame(width = 40.0, alignment = Alignment.trailing).Compose(composectx)
+                ComposeResult.ok
+            }
+        }
+        .padding(Edge.Set.vertical, 2.0)
+    }
+
+    private val limitationCard: View
+        get() {
+            return ShellCard { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    Text(LocalizedStringKey(stringLiteral = "この端末での動作"))
+                        .font(Font.system(size = 12.0, weight = Font.Weight.semibold, design = Font.Design.monospaced))
+                        .foregroundColor(Theme.warn).Compose(composectx)
+
+                    limitationRow("USB DAC はシステムのオーディオ経路で接続されます。ジャック / USB Audio に対応した DAC を挿すと自動で切り替わります。").Compose(composectx)
+                    limitationRow("DAC のハードウェア音量はアプリから変更できません。音量はシステム側で操作してください。").Compose(composectx)
+                    limitationRow("サンプルレートは「希望値」しか指定できず、実際の出力レートは端末・OS・DAC が決めます。").Compose(composectx)
+                    limitationRow("そのため設定には、実際に使える経路と実測レートだけを表示しています。").Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+        }
+
+    private fun infoRow(title: String, value: String): View {
+        return HStack(alignment = VerticalAlignment.firstTextBaseline) { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                Text(title)
+                    .font(Font.system(size = 10.0, weight = Font.Weight.medium, design = Font.Design.monospaced))
+                    .tracking(0.5)
+                    .foregroundColor(Theme.secondaryText).Compose(composectx)
+                Spacer(minLength = 10.0).Compose(composectx)
+                Text(value)
+                    .font(Font.system(size = 11.0, weight = Font.Weight.medium, design = Font.Design.monospaced))
+                    .foregroundColor(Color.white)
+                    .multilineTextAlignment(TextAlignment.trailing).Compose(composectx)
+                ComposeResult.ok
+            }
+        }
+        .padding(Edge.Set.top, 6.0)
+    }
+
+    private fun limitationRow(text: String): View {
+        return HStack(alignment = VerticalAlignment.top, spacing = 7.0) { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                Text(LocalizedStringKey(stringLiteral = "・"))
+                    .font(Font.system(size = 11.0))
+                    .foregroundColor(Theme.tertiaryText).Compose(composectx)
+                Text(text)
+                    .font(Font.system(size = 11.0))
+                    .foregroundColor(Theme.secondaryText)
+                    .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+                ComposeResult.ok
+            }
+        }
+        .padding(Edge.Set.top, 7.0)
+    }
+
+    constructor(player: PlayerModel) {
+        this._player = skip.ui.Bindable(player)
+    }
+}
+
+// MARK: - Disclosure / licenses
+
+internal class LicensesView: View {
+    internal enum class Mode {
+        licenses,
+        disclosure;
+    }
+
+    internal val mode: LicensesView.Mode
+    private lateinit var dismiss: DismissAction
+
+    override fun body(): View {
+        return ComposeBuilder { composectx: ComposeContext ->
+            ScrollView(showsIndicators = false) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    VStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            HStack { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Button(action = { -> dismiss() }, label = { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Image(systemName = "xmark")
+                                                .font(Font.system(size = 15.0, weight = Font.Weight.semibold))
+                                                .foregroundColor(Color.white)
+                                                .frame(width = 40.0, height = 40.0).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    })
+                                    .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+
+                                    Spacer().Compose(composectx)
+
+                                    Text(if (mode == LicensesView.Mode.licenses) "ライセンス / NOTICE" else "技術公表")
+                                        .font(Font.system(size = 17.0, weight = Font.Weight.semibold))
+                                        .foregroundColor(Color.white).Compose(composectx)
+
+                                    Spacer().Compose(composectx)
+
+                                    Color.clear.frame(width = 40.0, height = 40.0).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+
+                            if (mode == LicensesView.Mode.disclosure) {
+                                disclosureText.Compose(composectx)
+                            } else {
+                                licenseText.Compose(composectx)
+                            }
+                            ComposeResult.ok
+                        }
+                    }
+                    .padding(Edge.Set.horizontal, 14.0)
+                    .padding(Edge.Set.bottom, 24.0).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .background(Theme.background.ignoresSafeArea())
+            .preferredColorScheme(ColorScheme.dark).Compose(composectx)
+        }
+    }
+
+    @Composable
+    override fun Evaluate(context: ComposeContext, options: Int): kotlin.collections.List<Renderable> {
+        this.dismiss = EnvironmentValues.shared.dismiss
+
+        return super.Evaluate(context, options)
+    }
+
+    private val disclosureText: View
+        get() {
+            return VStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    Text(LocalizedStringKey(stringLiteral = "USSBAP — 技術公表"))
+                        .font(Font.system(size = 14.0, weight = Font.Weight.bold))
+                        .foregroundColor(Theme.accent).Compose(composectx)
+
+                    Text(LocalizedStringKey(stringLiteral = "Version 1.4.0 (build 7) · 2026-11-28"))
+                        .font(Font.system(size = 10.0, weight = Font.Weight.medium, design = Font.Design.monospaced))
+                        .foregroundColor(Theme.tertiaryText).Compose(composectx)
+
+                    disclosureSection("1. 音声経路", """ローカル音源 (FLAC / WAV / AIFF / ALAC):
+ExoPlayer (Media3) + FFmpeg 拡張でデコードし、Android のオーディオ経路へ出力します。EQ オフではソフトウェア音量・EQ・AI を挟みません。
+
+ストリーミング / 圧縮音源:
+YouTube ストリームも ExoPlayer で再生します。AAC / MP3 には AI DAU と EQ の DSP を適用します。""").Compose(composectx)
+
+                    disclosureSection("2. 5 BAND EQ", """60 / 250 / 1k / 4k / 12k Hz の 5 バンド、±12 dB、0.5 dB 刻みです。プリセットは FLAT / BASS / VOCAL / BASS + VOCAL / V-SHAPE / CLARITY。最大ブースト分を自動プリゲインし、コンプレッサーやバスブーストは使いません。
+
+EQ はサンプル値を変更するため、オンの間はビットパーフェクト再生ではありません。オフに戻すと DIRECT 経路に戻ります。""").Compose(composectx)
+
+                    disclosureSection("3. AI DAU", """DAU TEMPORAL は圧縮音源 (AAC / MP3 / YouTube) の高域を補正する DSP です。44.1 / 48 kHz のステレオまたはモノラルだけを対象とし、FLAC / WAV / ALAC は変更しません。EQ と同時に使う場合は AI の後段に EQ を適用します。""").Compose(composectx)
+
+                    disclosureSection("4. ビットパーフェクト判定", """実際の出力レートは端末・OS・DAC が決めます。本アプリは「ビットパーフェクト」を保証せず、SOURCE / REQUESTED / ACTUAL を分離して表示します。
+
+判定は PASSTHROUGH CANDIDATE / RESAMPLED / PROCESSED / UNKNOWN の観測結果です。EQ または AI が動作している間は PROCESSED と表示します。""").Compose(composectx)
+
+                    disclosureSection("5. プライバシー", """音声データを開発者のサーバーへ送信しません。YouTube のストリーミング / 検索、歌詞取得 (LRCLIB / lyrics.ovh) は各サービスの通信です。EQ・AI・再生設定は端末内の SharedPreferences に保存します。""").Compose(composectx)
+
+                    disclosureSection("6. iOS 版との違い", """iOS 版の EQ はローカルとストリーミングの両方で使えますが、Android 版の DSP / EQ はストリーミング / 圧縮音源が対象です。USB DAC の排他制御や DIRECT USB モードは本アプリの Android 版では廃止しました。""").Compose(composectx)
+
+                    Text(LocalizedStringKey(stringLiteral = "ソースコードと NOTICE: https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP"))
+                        .font(Font.system(size = 10.0))
+                        .foregroundColor(Theme.tertiaryText)
+                        .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .padding(Edge.Set.top, 6.0)
+        }
+
+    private fun disclosureSection(title: String, body: String): View {
+        return VStack(alignment = HorizontalAlignment.leading, spacing = 4.0) { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                Text(title)
+                    .font(Font.system(size = 12.0, weight = Font.Weight.bold, design = Font.Design.monospaced))
+                    .foregroundColor(Color.white).Compose(composectx)
+                Text(body)
+                    .font(Font.system(size = 11.0))
+                    .foregroundColor(Theme.secondaryText)
+                    .lineSpacing(3.0)
+                    .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+                ComposeResult.ok
+            }
+        }
+    }
+
+    private val licenseText: View
+        get() {
+            return VStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    licenseBlock(title = "USSBAP", body = "GNU General Public License v3.0 (GPL-3.0-only). Copyright (C) 2026 USSBAP Project. 本アプリは USSBAP の Android 版です。").Compose(composectx)
+                    licenseBlock(title = "ExoPlayer / Media3", body = "Apache License 2.0. Copyright (C) The Android Open Source Project. 音声の再生・デコードに使用しています。").Compose(composectx)
+                    licenseBlock(title = "FFmpeg", body = "LGPL-2.1-or-later (選択した構成に応じ GPL)。FLAC / ALAC など各種フォーマットのデコードに使用しています。").Compose(composectx)
+                    licenseBlock(title = "Chaquopy / yt-dlp", body = "MIT License / Unlicense. YouTube のストリーム解決に使用しています。").Compose(composectx)
+                    licenseBlock(title = "OkHttp", body = "Apache License 2.0. Copyright (C) Square, Inc. HTTP 通信に使用しています。").Compose(composectx)
+                    licenseBlock(title = "NOTICE", body = "本アプリは上記の第三者ソフトウェアを含みます。完全なコンポーネント一覧・著作権表示・ライセンス全文は THIRD_PARTY_NOTICES.md と licenses/ に収録しています。").Compose(composectx)
+
+                    VStack(alignment = HorizontalAlignment.leading, spacing = 6.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            licenseLink("ソースコード / NOTICE", "https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP").Compose(composectx)
+                            licenseLink("THIRD_PARTY_NOTICES.md", "https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP/blob/main/THIRD_PARTY_NOTICES.md").Compose(composectx)
+                            licenseLink("GPL-3.0 全文", "https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP/blob/main/licenses/GPL-3.0.txt").Compose(composectx)
+                            licenseLink("MIT 全文", "https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP/blob/main/licenses/MIT.txt").Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .padding(Edge.Set.top, 4.0).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .padding(Edge.Set.top, 6.0)
+        }
+
+    private fun licenseLink(title: String, url: String): View {
+        return Link(destination = URL(string = url)) { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                HStack(spacing = 4.0) { ->
+                    ComposeBuilder { composectx: ComposeContext ->
+                        Text(title)
+                            .font(Font.system(size = 11.0, weight = Font.Weight.medium)).Compose(composectx)
+                        Image(systemName = "arrow.up.right")
+                            .font(Font.system(size = 9.0, weight = Font.Weight.semibold)).Compose(composectx)
+                        ComposeResult.ok
+                    }
+                }
+                .foregroundColor(Theme.accent).Compose(composectx)
+                ComposeResult.ok
+            }
+        }
+    }
+
+    private fun licenseBlock(title: String, body: String): View {
+        return VStack(alignment = HorizontalAlignment.leading, spacing = 4.0) { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                Text(title)
+                    .font(Font.system(size = 13.0, weight = Font.Weight.bold))
+                    .foregroundColor(Color.white).Compose(composectx)
+                Text(body)
+                    .font(Font.system(size = 11.0))
+                    .foregroundColor(Theme.secondaryText)
+                    .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+                ComposeResult.ok
+            }
+        }
+    }
+
+    constructor(mode: LicensesView.Mode) {
+        this.mode = mode
+    }
+}

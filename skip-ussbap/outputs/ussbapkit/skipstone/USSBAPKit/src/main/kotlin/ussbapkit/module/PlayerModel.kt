@@ -1,0 +1,811 @@
+package ussbapkit.module
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableStateOf
+import skip.lib.*
+import skip.lib.Array
+
+import skip.model.*
+import skip.foundation.*
+
+
+/// UI-facing player state. All platform work happens through
+/// `PlayerBridge`; this class holds the observable state the SwiftUI views
+/// render and the callbacks the host pushes updates through.
+@Stable
+class PlayerModel: ObservableObject {
+    override val objectWillChange = ObservableObjectPublisher()
+    internal var library: Array<Track>
+        get() = _library.wrappedValue.sref({ this.library = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _library.wrappedValue = newValue.sref()
+        }
+    internal var _library: skip.model.Published<Array<Track>> = skip.model.Published(arrayOf())
+    internal var current: Track?
+        get() = _current.wrappedValue.sref({ this.current = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _current.wrappedValue = newValue.sref()
+        }
+    internal var _current: skip.model.Published<Track?> = skip.model.Published(null)
+    internal var isPlaying: Boolean
+        get() = _isPlaying.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _isPlaying.wrappedValue = newValue
+        }
+    internal var _isPlaying: skip.model.Published<Boolean> = skip.model.Published(false)
+    internal var position: Double
+        get() = _position.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _position.wrappedValue = newValue
+        }
+    internal var _position: skip.model.Published<Double> = skip.model.Published(0.0)
+    internal var duration: Double
+        get() = _duration.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _duration.wrappedValue = newValue
+        }
+    internal var _duration: skip.model.Published<Double> = skip.model.Published(0.0)
+    internal var isLoadingLibrary: Boolean
+        get() = _isLoadingLibrary.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _isLoadingLibrary.wrappedValue = newValue
+        }
+    internal var _isLoadingLibrary: skip.model.Published<Boolean> = skip.model.Published(false)
+    internal var recentTracks: Array<Track>
+        get() = _recentTracks.wrappedValue.sref({ this.recentTracks = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _recentTracks.wrappedValue = newValue.sref()
+        }
+    internal var _recentTracks: skip.model.Published<Array<Track>> = skip.model.Published(arrayOf())
+    internal var playlists: Array<PlaylistSummary>
+        get() = _playlists.wrappedValue.sref({ this.playlists = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _playlists.wrappedValue = newValue.sref()
+        }
+    internal var _playlists: skip.model.Published<Array<PlaylistSummary>> = skip.model.Published(arrayOf())
+    internal var queueTracks: Array<Track>
+        get() = _queueTracks.wrappedValue.sref({ this.queueTracks = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _queueTracks.wrappedValue = newValue.sref()
+        }
+    internal var _queueTracks: skip.model.Published<Array<Track>> = skip.model.Published(arrayOf())
+
+    internal var youtubeResults: Array<YouTubeVideo>
+        get() = _youtubeResults.wrappedValue.sref({ this.youtubeResults = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _youtubeResults.wrappedValue = newValue.sref()
+        }
+    internal var _youtubeResults: skip.model.Published<Array<YouTubeVideo>> = skip.model.Published(arrayOf())
+    internal var isSearchingYouTube: Boolean
+        get() = _isSearchingYouTube.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _isSearchingYouTube.wrappedValue = newValue
+        }
+    internal var _isSearchingYouTube: skip.model.Published<Boolean> = skip.model.Published(false)
+    internal var youtubeSearchError: String?
+        get() = _youtubeSearchError.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _youtubeSearchError.wrappedValue = newValue
+        }
+    internal var _youtubeSearchError: skip.model.Published<String?> = skip.model.Published(null)
+
+    internal var downloadProgress: Dictionary<String, Double>
+        get() = _downloadProgress.wrappedValue.sref({ this.downloadProgress = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _downloadProgress.wrappedValue = newValue.sref()
+        }
+    internal var _downloadProgress: skip.model.Published<Dictionary<String, Double>> = skip.model.Published(dictionaryOf())
+    internal var downloadErrors: Dictionary<String, String>
+        get() = _downloadErrors.wrappedValue.sref({ this.downloadErrors = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _downloadErrors.wrappedValue = newValue.sref()
+        }
+    internal var _downloadErrors: skip.model.Published<Dictionary<String, String>> = skip.model.Published(dictionaryOf())
+    internal var isBufferingStream: Boolean
+        get() = _isBufferingStream.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _isBufferingStream.wrappedValue = newValue
+        }
+    internal var _isBufferingStream: skip.model.Published<Boolean> = skip.model.Published(false)
+
+    internal var pendingPlaylistImport: PlaylistImportRequest?
+        get() = _pendingPlaylistImport.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _pendingPlaylistImport.wrappedValue = newValue
+        }
+    internal var _pendingPlaylistImport: skip.model.Published<PlaylistImportRequest?> = skip.model.Published(null)
+    internal var playlistImportProgress: String?
+        get() = _playlistImportProgress.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _playlistImportProgress.wrappedValue = newValue
+        }
+    internal var _playlistImportProgress: skip.model.Published<String?> = skip.model.Published(null)
+
+    internal var lyrics: LyricsResult?
+        get() = _lyrics.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _lyrics.wrappedValue = newValue
+        }
+    internal var _lyrics: skip.model.Published<LyricsResult?> = skip.model.Published(null)
+    internal var lyricsState: LyricsState
+        get() = _lyricsState.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _lyricsState.wrappedValue = newValue
+        }
+    internal var _lyricsState: skip.model.Published<LyricsState> = skip.model.Published(LyricsState.idle)
+
+    internal var importMessage: String?
+        get() = _importMessage.wrappedValue
+        set(newValue) {
+            objectWillChange.send()
+            _importMessage.wrappedValue = newValue
+        }
+    internal var _importMessage: skip.model.Published<String?> = skip.model.Published(null)
+    internal var showNowPlaying: Boolean
+        get() = _showNowPlaying.wrappedValue
+        set(newValue) {
+            objectWillChange.send()
+            _showNowPlaying.wrappedValue = newValue
+        }
+    internal var _showNowPlaying: skip.model.Published<Boolean> = skip.model.Published(false)
+
+    internal var repeatEnabled: Boolean
+        get() = _repeatEnabled.wrappedValue
+        set(newValue) {
+            val oldValue = this.repeatEnabled
+            objectWillChange.send()
+            _repeatEnabled.wrappedValue = newValue
+            if (!suppresssideeffects) {
+                if (oldValue != repeatEnabled) {
+                    UserDefaults.standard.set(repeatEnabled, forKey = "repeatEnabled")
+                    sharedPlayerBridge?.setRepeat(repeatEnabled)
+                }
+            }
+        }
+    internal var _repeatEnabled: skip.model.Published<Boolean> = skip.model.Published(false)
+    /// Base font size (pt) for the lyrics view; adjustable in Settings.
+    var lyricsFontSize: Double
+        get() = _lyricsFontSize.wrappedValue
+        set(newValue) {
+            val oldValue = this.lyricsFontSize
+            objectWillChange.send()
+            _lyricsFontSize.wrappedValue = newValue
+            if (!suppresssideeffects) {
+                if (oldValue != lyricsFontSize) {
+                    UserDefaults.standard.set(lyricsFontSize, forKey = "lyricsFontSize")
+                }
+            }
+        }
+    var _lyricsFontSize: skip.model.Published<Double> = skip.model.Published(15.0)
+
+    var streamQuality: StreamQuality
+        get() = _streamQuality.wrappedValue
+        set(newValue) {
+            val oldValue = this.streamQuality
+            objectWillChange.send()
+            _streamQuality.wrappedValue = newValue
+            if (!suppresssideeffects) {
+                if (oldValue != streamQuality) {
+                    streamQuality.save()
+                    sharedPlayerBridge?.setStreamQuality(streamQuality)
+                }
+            }
+        }
+    var _streamQuality: skip.model.Published<StreamQuality> = skip.model.Published(StreamQuality.saved)
+
+    var aiRestorationEnabled: Boolean
+        get() = _aiRestorationEnabled.wrappedValue
+        set(newValue) {
+            val oldValue = this.aiRestorationEnabled
+            objectWillChange.send()
+            _aiRestorationEnabled.wrappedValue = newValue
+            if (!suppresssideeffects) {
+                if (oldValue != aiRestorationEnabled) {
+                    UserDefaults.standard.set(aiRestorationEnabled, forKey = "dauEnabled")
+                    sharedPlayerBridge?.setAIEnabled(aiRestorationEnabled)
+                }
+            }
+        }
+    var _aiRestorationEnabled: skip.model.Published<Boolean>
+
+    var aiStrength: Double
+        get() = _aiStrength.wrappedValue
+        set(newValue) {
+            objectWillChange.send()
+            _aiStrength.wrappedValue = newValue
+            if (!suppresssideeffects) {
+                UserDefaults.standard.set(aiStrength, forKey = "dauStrength")
+                sharedPlayerBridge?.setAIStrength(aiStrength)
+            }
+        }
+    var _aiStrength: skip.model.Published<Double>
+
+    internal var aiRestorationStatus: AIRestorationStatus
+        get() = _aiRestorationStatus.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _aiRestorationStatus.wrappedValue = newValue
+        }
+    internal var _aiRestorationStatus: skip.model.Published<AIRestorationStatus> = skip.model.Published(AIRestorationStatus.bypassed)
+    internal var aiInferenceMs: Double
+        get() = _aiInferenceMs.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _aiInferenceMs.wrappedValue = newValue
+        }
+    internal var _aiInferenceMs: skip.model.Published<Double> = skip.model.Published(0.0)
+
+    var eqEnabled: Boolean
+        get() = _eqEnabled.wrappedValue
+        set(newValue) {
+            val oldValue = this.eqEnabled
+            objectWillChange.send()
+            _eqEnabled.wrappedValue = newValue
+            if (!suppresssideeffects) {
+                if (oldValue != eqEnabled) {
+                    UserDefaults.standard.set(eqEnabled, forKey = "eqEnabled")
+                    sharedPlayerBridge?.setEQEnabled(eqEnabled)
+                }
+            }
+        }
+    var _eqEnabled: skip.model.Published<Boolean>
+
+    internal var eqPreset: EQPreset
+        get() = _eqPreset.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _eqPreset.wrappedValue = newValue
+        }
+    internal var _eqPreset: skip.model.Published<EQPreset> = skip.model.Published(EQPreset.flat)
+    internal var eqGains: Array<Double>
+        get() = _eqGains.wrappedValue.sref({ this.eqGains = it })
+        set(newValue) {
+            @Suppress("NAME_SHADOWING") val newValue = newValue.sref()
+            objectWillChange.send()
+            _eqGains.wrappedValue = newValue
+            if (!suppresssideeffects) {
+                sharedPlayerBridge?.setEQGains(eqGains)
+                UserDefaults.standard.set(eqGains.map({ it -> String(format = "%.1f", it) }).joined(separator = ","), forKey = "eqGainsText")
+            }
+        }
+    internal var _eqGains: skip.model.Published<Array<Double>> = skip.model.Published(arrayOf(0.0, 0.0, 0.0, 0.0, 0.0))
+
+    internal fun selectEQPreset(preset: EQPreset) {
+        if (preset == EQPreset.custom) {
+            return
+        }
+        eqPreset = preset
+        eqGains = preset.gains
+        UserDefaults.standard.set(preset.rawValue, forKey = "eqPreset")
+    }
+
+    internal fun setEQGain(at: Int, value: Double) {
+        val index = at
+        if (!eqGains.indices.contains(index)) {
+            return
+        }
+        val clamped = min(max(value, EqualizerBand.lower), EqualizerBand.upper)
+        val stepped = (clamped / EqualizerBand.step).rounded() * EqualizerBand.step
+        if (abs(eqGains[index] - stepped) <= 0.0001) {
+            return
+        }
+        eqPreset = EQPreset.custom
+        UserDefaults.standard.set(EQPreset.custom.rawValue, forKey = "eqPreset")
+        eqGains[index] = stepped
+    }
+
+    internal val eqPreampDB: Double
+        get() {
+            val boost = max(0.0, eqGains.max() ?: 0.0)
+            return if (boost == 0.0) 0.0 else -boost
+        }
+
+    internal val dspEnabled: Boolean
+        get() = eqEnabled || aiRestorationEnabled
+
+    internal var outputTitle: String
+        get() = _outputTitle.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _outputTitle.wrappedValue = newValue
+        }
+    internal var _outputTitle: skip.model.Published<String> = skip.model.Published("OUTPUT")
+    internal var outputDetail: String
+        get() = _outputDetail.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _outputDetail.wrappedValue = newValue
+        }
+    internal var _outputDetail: skip.model.Published<String> = skip.model.Published("USB AUDIO")
+    internal var routeLine: String
+        get() = _routeLine.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _routeLine.wrappedValue = newValue
+        }
+    internal var _routeLine: skip.model.Published<String> = skip.model.Published("USB · READY")
+    internal var outputSampleRate: Double
+        get() = _outputSampleRate.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _outputSampleRate.wrappedValue = newValue
+        }
+    internal var _outputSampleRate: skip.model.Published<Double> = skip.model.Published(48000.0)
+    internal var usesPlayerItemPlayback: Boolean
+        get() = _usesPlayerItemPlayback.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _usesPlayerItemPlayback.wrappedValue = newValue
+        }
+    internal var _usesPlayerItemPlayback: skip.model.Published<Boolean> = skip.model.Published(false)
+    var eqApplied: Boolean
+        get() = _eqApplied.wrappedValue
+        set(newValue) {
+            objectWillChange.send()
+            _eqApplied.wrappedValue = newValue
+        }
+    var _eqApplied: skip.model.Published<Boolean> = skip.model.Published(false)
+
+    private var lyricsRequestKey: String? = null
+
+    constructor() {
+        suppresssideeffects = true
+        try {
+            val storedAI = UserDefaults.standard.bool(forKey = "dauEnabled")
+            this._aiRestorationEnabled = skip.model.Published(if (storedAI) storedAI else true)
+            val storedStrength = UserDefaults.standard.double(forKey = "dauStrength")
+            this._aiStrength = skip.model.Published(if (storedStrength > 0) storedStrength else 0.68)
+            this._eqEnabled = skip.model.Published(UserDefaults.standard.bool(forKey = "eqEnabled"))
+            UserDefaults.standard.string(forKey = "eqGainsText")?.let { text ->
+                val parts = text.components(separatedBy = ",")
+                if (parts.count == 5) {
+                    (parts.compactMap({ it -> Double(it) }) as Array<Double>?).sref()?.let { parsed ->
+                        if (parsed.count == 5) {
+                            this._eqGains = skip.model.Published(parsed)
+                        }
+                    }
+                }
+            }
+            UserDefaults.standard.string(forKey = "streamQuality")?.let { raw ->
+                this._streamQuality = skip.model.Published(StreamQuality(rawValue = raw) ?: StreamQuality.high)
+            }
+            UserDefaults.standard.string(forKey = "eqPreset")?.let { rawPreset ->
+                EQPreset(rawValue = rawPreset)?.let { preset ->
+                    this._eqPreset = skip.model.Published(preset)
+                }
+            }
+            this._repeatEnabled = skip.model.Published(UserDefaults.standard.bool(forKey = "repeatEnabled"))
+            UserDefaults.standard.set(false, forKey = "shuffleEnabled")
+            val storedLyricsSize = UserDefaults.standard.double(forKey = "lyricsFontSize")
+            this._lyricsFontSize = skip.model.Published(if (storedLyricsSize > 0) storedLyricsSize else 15.0)
+        } finally {
+            suppresssideeffects = false
+        }
+    }
+
+    // MARK: Computed display values
+
+    internal val playbackDurationText: String
+        get() = TimeFormat.text(duration)
+
+    internal val outputRateText: String
+        get() {
+            val rate = outputSampleRate
+            if (rate <= 0) {
+                return "—"
+            }
+            val khz = rate / 1000
+            if (abs(khz.rounded() - khz) < 0.0001) {
+                return "${Int(khz.rounded())}kHz"
+            }
+            return String(format = "%.1fkHz", khz)
+        }
+
+    internal val activeRouteText: String
+        get() = routeLine
+
+    internal val aiStatusLabel: String
+        get() {
+            when (aiRestorationStatus) {
+                AIRestorationStatus.active -> return "ON"
+                AIRestorationStatus.bypassed -> return "BYPASS"
+                AIRestorationStatus.unavailable -> return "N/A"
+            }
+        }
+
+    internal val eqStatusLabel: String
+        get() = if (eqApplied) "ON" else "OFF"
+
+    // MARK: Library
+
+    internal fun reloadLibrary() {
+        isLoadingLibrary = true
+        sharedPlayerBridge?.reloadLibrary()
+    }
+
+    internal fun reloadPlaylists() {
+        sharedPlayerBridge?.reloadPlaylists()
+    }
+
+    internal fun reloadRecent() {
+        sharedPlayerBridge?.reloadRecent()
+    }
+
+    internal fun requestAddMusic() {
+        sharedPlayerBridge?.requestAddMusic()
+    }
+
+    // MARK: Playback
+
+    internal fun select(track: Track, autoplay: Boolean = true, context: Array<Track>? = null) {
+        sharedPlayerBridge?.select(track, contextTracks = context, autoplay = autoplay)
+        // Re-assert queue behaviors after the host rebuilds the queue.
+        sharedPlayerBridge?.setRepeat(repeatEnabled)
+    }
+
+    internal fun enqueue(track: Track) {
+        sharedPlayerBridge?.enqueue(track)
+    }
+
+    internal fun playNext(track: Track) {
+        sharedPlayerBridge?.playNext(track)
+    }
+
+    internal fun play(tracks: Array<Track>, startingAt: Int = 0) {
+        val index = startingAt
+        sharedPlayerBridge?.play(tracks = tracks, startingAt = index)
+        // Re-assert queue behaviors: the host controller may have been recreated
+        // since the toggles were last pressed.
+        sharedPlayerBridge?.setRepeat(repeatEnabled)
+    }
+
+    /// Queue the tracks in a freshly randomized order and play them
+    /// sequentially (queue-shuffle style; the player's own shuffle stays off
+    /// so the visible queue order is the play order).
+    internal fun playShuffled(tracks: Array<Track>) {
+        sharedPlayerBridge?.playShuffled(tracks = tracks)
+        sharedPlayerBridge?.setRepeat(repeatEnabled)
+    }
+
+    internal fun togglePlay() {
+        sharedPlayerBridge?.togglePlay()
+    }
+
+    internal fun play() {
+        sharedPlayerBridge?.play()
+    }
+
+    internal fun pause() {
+        sharedPlayerBridge?.pause()
+    }
+
+    internal fun next() {
+        sharedPlayerBridge?.next()
+    }
+
+    internal fun previous() {
+        sharedPlayerBridge?.previous()
+    }
+
+    internal fun seek(to: Double) {
+        val value = to
+        sharedPlayerBridge?.seek(to = value)
+    }
+
+    // MARK: YouTube
+
+    internal fun searchYouTube(rawQuery: String) {
+        val query = rawQuery.trimmingCharacters(in_ = CharacterSet.whitespacesAndNewlines)
+        if (query.isEmpty) {
+            return
+        }
+        isSearchingYouTube = true
+        youtubeSearchError = null
+        sharedPlayerBridge?.searchYouTube(query)
+    }
+
+    internal fun streamYouTube(video: YouTubeVideo) {
+        sharedPlayerBridge?.streamYouTube(video)
+    }
+
+    internal fun downloadYouTube(video: YouTubeVideo, autoplay: Boolean, playlistID: String? = null) {
+        sharedPlayerBridge?.downloadYouTube(video, autoplay = autoplay, playlistID = playlistID)
+    }
+
+    internal fun downloadCurrentYouTube() {
+        val track_0 = current.sref()
+        if (track_0 == null) {
+            return
+        }
+        val videoID_0 = track_0.videoID
+        if (videoID_0 == null) {
+            return
+        }
+        val video = YouTubeVideo(id = videoID_0, title = track_0.title, channel = track_0.artist, duration = Int(track_0.duration), thumbnailURL = null)
+        downloadYouTube(video, autoplay = false)
+    }
+
+    internal fun openInYouTube() {
+        val track_1 = current.sref()
+        if (track_1 == null) {
+            return
+        }
+        sharedPlayerBridge?.openInYouTube(track_1)
+    }
+
+    // MARK: Lyrics
+
+    internal fun loadLyrics(force: Boolean = false) {
+        val track_2 = current.sref()
+        if (track_2 == null) {
+            return
+        }
+        val key = "${track_2.title}|${track_2.artist}"
+        if (!force && (lyricsState == LyricsState.loaded) && (lyricsRequestKey == key)) {
+            return
+        }
+        lyricsRequestKey = key
+        lyricsState = LyricsState.loading
+        sharedPlayerBridge?.loadLyrics(title = track_2.title, artist = track_2.artist, album = track_2.album, duration = track_2.duration, force = force)
+    }
+
+    // MARK: Playlists
+
+    internal fun createPlaylist(named: String, completion: (PlaylistSummary?) -> Unit) {
+        val name = named
+        sharedPlayerBridge?.createPlaylist(named = name, completion = completion)
+    }
+
+    internal fun renamePlaylist(playlist: PlaylistSummary, to: String) {
+        val name = to
+        sharedPlayerBridge?.renamePlaylist(playlist.id, to = name)
+    }
+
+    internal fun deletePlaylist(playlist: PlaylistSummary) {
+        sharedPlayerBridge?.deletePlaylist(playlist.id)
+    }
+
+    internal fun add(track: Track, to: PlaylistSummary) {
+        val playlist = to
+        sharedPlayerBridge?.add(track, to = playlist.id)
+    }
+
+    internal fun remove(track: Track, from: PlaylistSummary, completion: () -> Unit) {
+        val playlist = from
+        sharedPlayerBridge?.remove(track, from = playlist.id, completion = completion)
+    }
+
+    internal fun tracks(in_: PlaylistSummary, completion: (Array<Track>) -> Unit) {
+        val playlist = in_
+        sharedPlayerBridge?.tracks(in_ = playlist.id, completion = completion)
+    }
+
+    // MARK: Shared links
+
+    internal fun handleSharedLink(url: URL): Boolean {
+        return sharedPlayerBridge?.handleSharedLink(url.absoluteString) ?: false
+    }
+
+    internal fun confirmPlaylistImport(request: PlaylistImportRequest, download: Boolean) {
+        pendingPlaylistImport = null
+        playlistImportProgress = if (download) "ダウンロードを開始します…" else "追加しています…"
+        sharedPlayerBridge?.confirmPlaylistImport(request, download = download)
+    }
+
+    internal fun cancelPlaylistImport() {
+        pendingPlaylistImport = null
+        sharedPlayerBridge?.cancelPlaylistImport()
+    }
+
+    // MARK: Host-pushed updates
+    // The Kotlin bridge calls these when platform data changes.
+
+    fun didLoadLibrary(tracks: Array<Track>) {
+        library = tracks
+        isLoadingLibrary = false
+    }
+
+    fun didLoadRecent(tracks: Array<Track>) {
+        recentTracks = tracks
+    }
+
+    fun didLoadPlaylists(summaries: Array<PlaylistSummary>) {
+        playlists = summaries
+    }
+
+    fun didUpdateQueue(tracks: Array<Track>) {
+        queueTracks = tracks
+    }
+
+    fun didUpdatePlayback(current: Track?, isPlaying: Boolean, position: Double, duration: Double, isBuffering: Boolean) {
+        val previousID = this.current?.id
+        this.current = current
+        this.isPlaying = isPlaying
+        this.position = position
+        this.duration = duration
+        this.isBufferingStream = isBuffering
+        if (previousID != current?.id) {
+            lyricsRequestKey = null
+            lyrics = null
+            lyricsState = LyricsState.idle
+        }
+    }
+
+    fun didReceiveYouTubeResults(results: Array<YouTubeVideo>, error: String?) {
+        youtubeResults = results
+        isSearchingYouTube = false
+        youtubeSearchError = error
+    }
+
+    fun didUpdateDownloadProgress(videoID: String, value: Double?, error: String?) {
+        var updated = downloadProgress.sref()
+        var errors = downloadErrors.sref()
+        if (value != null) {
+            updated[videoID] = value
+        } else {
+            updated[videoID] = null
+        }
+        if (error != null) {
+            errors[videoID] = error
+        } else {
+            errors[videoID] = null
+        }
+        downloadProgress = updated
+        downloadErrors = errors
+    }
+
+    fun didReceiveLyrics(result: LyricsResult?, state: LyricsState) {
+        lyrics = result
+        lyricsState = state
+    }
+
+    fun didReceiveImportMessage(message: String?) {
+        importMessage = message
+    }
+
+    fun didReceivePlaylistImport(request: PlaylistImportRequest?) {
+        pendingPlaylistImport = request
+        if (request == null) {
+            playlistImportProgress = null
+        }
+    }
+
+    fun didUpdatePlaylistImportProgress(progress: String?) {
+        playlistImportProgress = progress
+    }
+
+    fun didUpdateOutput(title: String, detail: String, line: String, rate: Double, usesPlayerItem: Boolean) {
+        outputTitle = title
+        outputDetail = detail
+        routeLine = line
+        outputSampleRate = rate
+        usesPlayerItemPlayback = usesPlayerItem
+    }
+
+    fun didUpdateAIRestoration(active: Boolean, inferenceMs: Double) {
+        aiRestorationStatus = if (active) AIRestorationStatus.active else AIRestorationStatus.bypassed
+        aiInferenceMs = inferenceMs
+    }
+
+    fun didUpdateEQ(applied: Boolean) {
+        eqApplied = applied
+    }
+
+    private var suppresssideeffects = false
+
+    @androidx.annotation.Keep
+    companion object {
+
+        val shared = PlayerModel()
+    }
+}
+
+enum class AIRestorationStatus {
+    active,
+    bypassed,
+    unavailable;
+
+    @androidx.annotation.Keep
+    companion object {
+    }
+}
+
+@androidx.annotation.Keep
+enum class EQPreset(override val rawValue: String, @Suppress("UNUSED_PARAMETER") unusedp: Nothing? = null): CaseIterable, Identifiable<String>, RawRepresentable<String> {
+    flat("flat"),
+    bass("bass"),
+    vocal("vocal"),
+    bassVocal("bassVocal"),
+    vShape("vShape"),
+    clarity("clarity"),
+    custom("custom");
+
+    override val id: String
+        get() = rawValue
+
+    internal val title: String
+        get() {
+            when (this) {
+                EQPreset.flat -> return "FLAT"
+                EQPreset.bass -> return "BASS"
+                EQPreset.vocal -> return "VOCAL"
+                EQPreset.bassVocal -> return "BASS + VOCAL"
+                EQPreset.vShape -> return "V-SHAPE"
+                EQPreset.clarity -> return "CLARITY"
+                EQPreset.custom -> return "CUSTOM"
+            }
+        }
+
+    internal val gains: Array<Double>
+        get() {
+            when (this) {
+                EQPreset.flat -> return arrayOf(0.0, 0.0, 0.0, 0.0, 0.0)
+                EQPreset.bass -> return arrayOf(6.0, 4.0, 0.0, -1.0, -1.0)
+                EQPreset.vocal -> return arrayOf(-1.0, 0.0, 4.0, 3.0, 0.0)
+                EQPreset.bassVocal -> return arrayOf(5.0, 3.0, 3.0, 2.0, 0.0)
+                EQPreset.vShape -> return arrayOf(5.0, 2.0, -2.0, 3.0, 5.0)
+                EQPreset.clarity -> return arrayOf(-2.0, -1.0, 2.0, 4.0, 5.0)
+                EQPreset.custom -> return arrayOf(0.0, 0.0, 0.0, 0.0, 0.0)
+            }
+        }
+
+    @androidx.annotation.Keep
+    companion object: CaseIterableCompanion<EQPreset> {
+
+        /// CUSTOM is only produced by moving a band by hand.
+        internal val selectable: Array<EQPreset>
+            get() = arrayOf(EQPreset.flat, EQPreset.bass, EQPreset.vocal, EQPreset.bassVocal, EQPreset.vShape, EQPreset.clarity)
+
+        fun init(rawValue: String): EQPreset? {
+            return when (rawValue) {
+                "flat" -> EQPreset.flat
+                "bass" -> EQPreset.bass
+                "vocal" -> EQPreset.vocal
+                "bassVocal" -> EQPreset.bassVocal
+                "vShape" -> EQPreset.vShape
+                "clarity" -> EQPreset.clarity
+                "custom" -> EQPreset.custom
+                else -> null
+            }
+        }
+
+        override val allCases: Array<EQPreset>
+            get() = arrayOf(flat, bass, vocal, bassVocal, vShape, clarity, custom)
+    }
+}
+
+fun EQPreset(rawValue: String): EQPreset? = EQPreset.init(rawValue = rawValue)
+
+enum class EqualizerBand {
+    ;
+
+    @androidx.annotation.Keep
+    companion object {
+        internal val frequencies: Array<Double> = arrayOf(60.0, 250.0, 1_000.0, 4_000.0, 12_000.0)
+        internal val labels = arrayOf("60", "250", "1k", "4k", "12k")
+        internal val range: ClosedRange<Double> = -12.0..12.0
+        internal val step: Double = 0.5
+        internal val count = 5
+        internal val lower = -12.0
+        internal val upper = 12.0
+    }
+}

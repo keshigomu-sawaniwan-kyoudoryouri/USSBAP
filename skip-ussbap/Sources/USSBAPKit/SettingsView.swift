@@ -1,0 +1,689 @@
+import SwiftUI
+
+// MARK: - Settings
+
+struct SettingsView: View {
+    @ObservedObject var player: PlayerModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var showPlaybackSettings = false
+    @State private var showLicenses = false
+    @State private var showDisclosure = false
+    @State private var showStreamQuality = false
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 12) {
+                header
+
+                MiniSectionLabel(text: "AUDIO")
+                    .padding(.top, 4)
+
+                NeonRowButton(title: "再生設定", detail: player.outputTitle) {
+                    showPlaybackSettings = true
+                }
+
+                MiniSectionLabel(text: "YOUTUBE")
+                    .padding(.top, 10)
+
+                NeonRowButton(title: "再生音質", detail: player.streamQuality.title) {
+                    showStreamQuality = true
+                }
+
+                Text("低 = 48 kbps、中 = 128 kbps、高 = その動画の最高音質（通常 130 kbps 前後）。選択は保存され、再生中のストリームにもすぐ反映されます。64 kbps は YouTube の M4A にはないため、中は 128 kbps にしています。")
+                    .font(.system(size: 10))
+                    .foregroundColor(Theme.tertiaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                MiniSectionLabel(text: "アプリケーション情報")
+                    .padding(.top, 10)
+
+                appInfo
+
+                NeonRowButton(title: "技術公表") {
+                    showDisclosure = true
+                }
+                NeonRowButton(title: "ライセンス / NOTICE") {
+                    showLicenses = true
+                }
+
+                Text("設定には、現在使える項目だけを表示しています。")
+                    .font(.system(size: 10))
+                    .foregroundColor(Theme.tertiaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 24)
+        }
+        .background(Theme.background.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .sheet(isPresented: $showPlaybackSettings) {
+            PlaybackSettingsView(player: player)
+        }
+        .sheet(isPresented: $showLicenses) {
+            LicensesView(mode: LicensesView.Mode.licenses)
+        }
+        .sheet(isPresented: $showDisclosure) {
+            LicensesView(mode: LicensesView.Mode.disclosure)
+        }
+        .confirmationDialog("YouTube 再生音質", isPresented: $showStreamQuality, titleVisibility: .visible) {
+            ForEach(StreamQuality.allCases) { quality in
+                Button("\(quality == player.streamQuality ? "✓ " : "")\(quality.title) — \(quality.detail)") {
+                    player.streamQuality = quality
+                }
+            }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("音質はダウンロードに使います。ストリーミングは開始速度を優先して約 96 kbps で再生します。")
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 40, height: 40)
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+
+            Text("設定")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundColor(.white)
+
+            Spacer()
+
+            Color.clear.frame(width: 40, height: 40)
+        }
+        .padding(.top, 4)
+    }
+
+    private var appInfo: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("USSBAP v1.4.0")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundColor(.white)
+            Text("USB Streaming BitPerfect Audio Player")
+                .font(.system(size: 12))
+                .foregroundColor(Theme.secondaryText)
+            Text("LOCAL / YOUTUBE STREAM")
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundColor(Theme.accent)
+                .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Build: 12")
+                Text("Minimum: Android 14 (API 34)")
+                Text("Audio Engine: ExoPlayer (Media3) / FFmpeg")
+                Text("License: GPL-3.0")
+            }
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundColor(Theme.secondaryText)
+            .padding(.top, 8)
+        }
+        .padding(.bottom, 4)
+    }
+}
+
+// MARK: - Playback settings
+
+struct PlaybackSettingsView: View {
+    @ObservedObject var player: PlayerModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                header
+
+                DeckSectionTitle(text: "OUTPUT")
+                outputCard
+
+                DeckSectionTitle(text: "PLAYBACK")
+                playbackCard
+
+                DeckSectionTitle(text: "歌詞")
+                lyricsSizeCard
+
+                DeckSectionTitle(text: "AI RESTORATION")
+                aiRestorationCard
+
+                DeckSectionTitle(text: "EQUALIZER")
+                equalizerCard
+
+                DeckSectionTitle(text: "ANDROID 版の経路")
+                limitationCard
+
+                Text("EQ オン中は SIGNAL DECK が PROCESSED になり、ビットパーフェクト表示は行いません。")
+                    .font(.system(size: 10))
+                    .foregroundColor(Theme.tertiaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+        }
+        .background(Theme.background.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+    }
+
+    private var header: some View {
+        HStack {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 40, height: 40)
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+
+            Text("再生設定")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundColor(.white)
+
+            Spacer()
+
+            Color.clear.frame(width: 40, height: 40)
+        }
+        .padding(.top, 4)
+    }
+
+    private var outputCard: some View {
+        ShellCard {
+            Text("OUTPUT ROUTE")
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .tracking(0.8)
+                .foregroundColor(Theme.secondaryText)
+
+            Text("SYSTEM AUDIO ROUTE")
+                .font(.system(size: 18, weight: .bold, design: .monospaced))
+                .foregroundColor(.white)
+                .padding(.top, 2)
+
+            Text("Android の標準オーディオ経路")
+                .font(.system(size: 11))
+                .foregroundColor(Theme.secondaryText)
+                .padding(.top, 2)
+
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(height: 1)
+                .padding(.vertical, 10)
+
+            infoRow("デバイス", player.outputDetail)
+            infoRow("ACTIVE ROUTE", player.activeRouteText.uppercased())
+            infoRow("出力レート", player.outputRateText)
+            if let track = player.current {
+                infoRow("ソース", track.formatLine)
+            }
+        }
+    }
+
+    private var playbackCard: some View {
+        ShellCard {
+            Toggle(isOn: $player.repeatEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("リピート")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.white)
+                    Text("キューの最後まで再生したら先頭へ戻る")
+                        .font(.system(size: 10))
+                        .foregroundColor(Theme.secondaryText)
+                }
+            }
+            .tint(Theme.accent)
+
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(height: 1)
+                .padding(.vertical, 8)
+        }
+    }
+
+    private var lyricsSizeCard: some View {
+        ShellCard {
+            Text("歌詞の文字サイズ")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(.white)
+            HStack(spacing: 8) {
+                lyricsSizeButton(label: "小", size: 13.0)
+                lyricsSizeButton(label: "中", size: 15.0)
+                lyricsSizeButton(label: "大", size: 18.0)
+            }
+        }
+    }
+
+    private func lyricsSizeButton(label: String, size: Double) -> some View {
+        let selected = player.lyricsFontSize == size
+        return Button {
+            player.lyricsFontSize = size
+        } label: {
+            ZStack {
+                Capsule()
+                    .fill(selected ? Theme.accent : Theme.tabPill)
+                Text(label)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(selected ? Color.black : .white)
+            }
+            .frame(height: 30)
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var aiRestorationCard: some View {
+        ShellCard {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("AI DAU · TEMPORAL")
+                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                        .foregroundColor(.white)
+                    Text("高域レストレーション DSP")
+                        .font(.system(size: 10))
+                        .foregroundColor(Theme.secondaryText)
+                }
+                Spacer()
+                Text(player.aiStatusLabel)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .tracking(0.6)
+                    .foregroundColor(player.aiRestorationStatus == .active ? Theme.warn : Theme.secondaryText)
+            }
+
+            Toggle(isOn: $player.aiRestorationEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("圧縮音源の高域を補正")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.white)
+                    Text("AAC / MP3 / YouTube のみ。FLAC / WAV / ALAC は原音のまま")
+                        .font(.system(size: 10))
+                        .foregroundColor(Theme.secondaryText)
+                }
+            }
+            .tint(Theme.accent)
+            .padding(.top, 10)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("STRENGTH")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .tracking(0.8)
+                        .foregroundColor(Theme.secondaryText)
+                    Spacer()
+                    Text(String(format: "%.0f%%", player.aiStrength * 100))
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundColor(.white)
+                }
+                Slider(value: $player.aiStrength, in: 0.0...1.0)
+                    .tint(Theme.accent)
+                    .disabled(!player.aiRestorationEnabled)
+                    .opacity(player.aiRestorationEnabled ? 1.0 : 0.45)
+            }
+            .padding(.top, 10)
+
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(height: 1)
+                .padding(.vertical, 9)
+
+            infoRow("MODEL", "DAU TEMPORAL")
+            infoRow("PROCESSOR", player.aiStatusLabel)
+            if player.aiRestorationStatus == .active {
+                infoRow("推論", String(format: "%.1f ms", player.aiInferenceMs))
+            }
+
+            Text("AI 補正または EQ オン中は SIGNAL DECK が PROCESSED になります。ビットパーフェクト表示は行いません。")
+                .font(.system(size: 10))
+                .foregroundColor(Theme.tertiaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+        }
+    }
+
+    private var equalizerCard: some View {
+        ShellCard {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("5 BAND EQ")
+                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                        .foregroundColor(.white)
+                    Text("60 / 250 / 1k / 4k / 12k Hz")
+                        .font(.system(size: 10))
+                        .foregroundColor(Theme.secondaryText)
+                }
+                Spacer()
+                Text(player.eqStatusLabel)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .tracking(0.6)
+                    .foregroundColor(player.eqApplied ? Theme.warn : Theme.secondaryText)
+            }
+
+            Toggle(isOn: $player.eqEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("イコライザーを有効化")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.white)
+                    Text("ストリーミング / 圧縮音源に適用されます")
+                        .font(.system(size: 10))
+                        .foregroundColor(Theme.secondaryText)
+                }
+            }
+            .tint(Theme.accent)
+            .padding(.top, 10)
+
+            HStack {
+                Text("PRESET")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .tracking(0.8)
+                    .foregroundColor(Theme.secondaryText)
+                Spacer()
+                Menu {
+                    ForEach(EQPreset.selectable) { preset in
+                        Button {
+                            player.selectEQPreset(preset)
+                        } label: {
+                            if player.eqPreset == preset {
+                                Label(preset.title, systemImage: "checkmark")
+                            } else {
+                                Text(preset.title)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(player.eqPreset.title)
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundColor(Theme.accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Theme.accent.opacity(0.13))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(Theme.accent.opacity(0.35), lineWidth: 1)
+                    )
+                }
+            }
+            .padding(.top, 12)
+
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(height: 1)
+                .padding(.vertical, 9)
+
+            ForEach(0..<EqualizerBand.count, id: \.self) { index in
+                eqBandRow(index)
+            }
+
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(height: 1)
+                .padding(.vertical, 8)
+
+            infoRow("AUTO PREAMP", String(format: "%+.1f dB", player.eqPreampDB))
+            infoRow("適用", player.eqApplied ? "DSP ACTIVE" : (player.eqEnabled ? "READY" : "BYPASS"))
+
+            Text("EQ オン中は SIGNAL DECK が PROCESSED になり、ビットパーフェクト表示は行いません。")
+                .font(.system(size: 10))
+                .foregroundColor(Theme.tertiaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+        }
+    }
+
+    private func eqBandRow(_ index: Int) -> some View {
+        let gain = player.eqGains.indices.contains(index) ? player.eqGains[index] : 0
+        return HStack(spacing: 9) {
+            Text(EqualizerBand.labels[index])
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundColor(Theme.secondaryText)
+                .frame(width: 28, alignment: .leading)
+
+            Slider(
+                value: Binding(
+                    get: { player.eqGains.indices.contains(index) ? player.eqGains[index] : 0.0 },
+                    set: { player.setEQGain(at: index, value: $0) }
+                ),
+                in: EqualizerBand.range,
+                step: EqualizerBand.step
+            )
+            .tint(Theme.accent)
+
+            Text(String(format: "%+.1f", gain))
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundColor(gain == 0 ? Theme.tertiaryText : .white)
+                .frame(width: 40, alignment: .trailing)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var limitationCard: some View {
+        ShellCard {
+            Text("この端末での動作")
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .foregroundColor(Theme.warn)
+
+            limitationRow("USB DAC はシステムのオーディオ経路で接続されます。ジャック / USB Audio に対応した DAC を挿すと自動で切り替わります。")
+            limitationRow("DAC のハードウェア音量はアプリから変更できません。音量はシステム側で操作してください。")
+            limitationRow("サンプルレートは「希望値」しか指定できず、実際の出力レートは端末・OS・DAC が決めます。")
+            limitationRow("そのため設定には、実際に使える経路と実測レートだけを表示しています。")
+        }
+    }
+
+    private func infoRow(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .tracking(0.5)
+                .foregroundColor(Theme.secondaryText)
+            Spacer(minLength: 10)
+            Text(value)
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundColor(.white)
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.top, 6)
+    }
+
+    private func limitationRow(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 7) {
+            Text("・")
+                .font(.system(size: 11))
+                .foregroundColor(Theme.tertiaryText)
+            Text(text)
+                .font(.system(size: 11))
+                .foregroundColor(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 7)
+    }
+}
+
+// MARK: - Disclosure / licenses
+
+struct LicensesView: View {
+    enum Mode {
+        case licenses
+        case disclosure
+    }
+
+    let mode: Mode
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 40, height: 40)
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Text(mode == .licenses ? "ライセンス / NOTICE" : "技術公表")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(.white)
+
+                    Spacer()
+
+                    Color.clear.frame(width: 40, height: 40)
+                }
+
+                if mode == .disclosure {
+                    disclosureText
+                } else {
+                    licenseText
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 24)
+        }
+        .background(Theme.background.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+    }
+
+    private var disclosureText: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("USSBAP — 技術公表")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundColor(Theme.accent)
+
+            Text("Version 1.4.0 (build 7) · 2026-11-28")
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundColor(Theme.tertiaryText)
+
+            disclosureSection("1. 音声経路", """
+            ローカル音源 (FLAC / WAV / AIFF / ALAC):
+            ExoPlayer (Media3) + FFmpeg 拡張でデコードし、Android のオーディオ経路へ出力します。EQ オフではソフトウェア音量・EQ・AI を挟みません。
+
+            ストリーミング / 圧縮音源:
+            YouTube ストリームも ExoPlayer で再生します。AAC / MP3 には AI DAU と EQ の DSP を適用します。
+            """)
+
+            disclosureSection("2. 5 BAND EQ", """
+            60 / 250 / 1k / 4k / 12k Hz の 5 バンド、±12 dB、0.5 dB 刻みです。プリセットは FLAT / BASS / VOCAL / BASS + VOCAL / V-SHAPE / CLARITY。最大ブースト分を自動プリゲインし、コンプレッサーやバスブーストは使いません。
+
+            EQ はサンプル値を変更するため、オンの間はビットパーフェクト再生ではありません。オフに戻すと DIRECT 経路に戻ります。
+            """)
+
+            disclosureSection("3. AI DAU", """
+            DAU TEMPORAL は圧縮音源 (AAC / MP3 / YouTube) の高域を補正する DSP です。44.1 / 48 kHz のステレオまたはモノラルだけを対象とし、FLAC / WAV / ALAC は変更しません。EQ と同時に使う場合は AI の後段に EQ を適用します。
+            """)
+
+            disclosureSection("4. ビットパーフェクト判定", """
+            実際の出力レートは端末・OS・DAC が決めます。本アプリは「ビットパーフェクト」を保証せず、SOURCE / REQUESTED / ACTUAL を分離して表示します。
+
+            判定は PASSTHROUGH CANDIDATE / RESAMPLED / PROCESSED / UNKNOWN の観測結果です。EQ または AI が動作している間は PROCESSED と表示します。
+            """)
+
+            disclosureSection("5. プライバシー", """
+            音声データを開発者のサーバーへ送信しません。YouTube のストリーミング / 検索、歌詞取得 (LRCLIB / lyrics.ovh) は各サービスの通信です。EQ・AI・再生設定は端末内の SharedPreferences に保存します。
+            """)
+
+            disclosureSection("6. iOS 版との違い", """
+            iOS 版の EQ はローカルとストリーミングの両方で使えますが、Android 版の DSP / EQ はストリーミング / 圧縮音源が対象です。USB DAC の排他制御や DIRECT USB モードは本アプリの Android 版では廃止しました。
+            """)
+
+            Text("ソースコードと NOTICE: https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP")
+                .font(.system(size: 10))
+                .foregroundColor(Theme.tertiaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 6)
+    }
+
+    private func disclosureSection(_ title: String, _ body: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .foregroundColor(.white)
+            Text(body)
+                .font(.system(size: 11))
+                .foregroundColor(Theme.secondaryText)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var licenseText: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            licenseBlock(
+                title: "USSBAP",
+                body: "GNU General Public License v3.0 (GPL-3.0-only). Copyright (C) 2026 USSBAP Project. 本アプリは USSBAP の Android 版です。"
+            )
+            licenseBlock(
+                title: "ExoPlayer / Media3",
+                body: "Apache License 2.0. Copyright (C) The Android Open Source Project. 音声の再生・デコードに使用しています。"
+            )
+            licenseBlock(
+                title: "FFmpeg",
+                body: "LGPL-2.1-or-later (選択した構成に応じ GPL)。FLAC / ALAC など各種フォーマットのデコードに使用しています。"
+            )
+            licenseBlock(
+                title: "Chaquopy / yt-dlp",
+                body: "MIT License / Unlicense. YouTube のストリーム解決に使用しています。"
+            )
+            licenseBlock(
+                title: "OkHttp",
+                body: "Apache License 2.0. Copyright (C) Square, Inc. HTTP 通信に使用しています。"
+            )
+            licenseBlock(
+                title: "NOTICE",
+                body: "本アプリは上記の第三者ソフトウェアを含みます。完全なコンポーネント一覧・著作権表示・ライセンス全文は THIRD_PARTY_NOTICES.md と licenses/ に収録しています。"
+            )
+
+            VStack(alignment: .leading, spacing: 6) {
+                licenseLink("ソースコード / NOTICE", "https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP")
+                licenseLink("THIRD_PARTY_NOTICES.md", "https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP/blob/main/THIRD_PARTY_NOTICES.md")
+                licenseLink("GPL-3.0 全文", "https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP/blob/main/licenses/GPL-3.0.txt")
+                licenseLink("MIT 全文", "https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP/blob/main/licenses/MIT.txt")
+            }
+            .padding(.top, 4)
+        }
+        .padding(.top, 6)
+    }
+
+    private func licenseLink(_ title: String, _ url: String) -> some View {
+        Link(destination: URL(string: url)!) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundColor(Theme.accent)
+        }
+    }
+
+    private func licenseBlock(title: String, body: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(.white)
+            Text(body)
+                .font(.system(size: 11))
+                .foregroundColor(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}

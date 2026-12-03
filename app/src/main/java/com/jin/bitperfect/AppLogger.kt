@@ -35,6 +35,10 @@ object AppLogger {
     private const val MAX_HISTORY = 5000
     
     var currentSessionId: String = "0"
+    var logDir: String? = null
+    private val logExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "AppLogger").apply { isDaemon = true }
+    }
     var isVerboseMode: Boolean = false
     var onLogUpdate: ((String) -> Unit)? = null
 
@@ -71,6 +75,22 @@ object AppLogger {
         // History management
         history.add(entry)
         if (history.size > MAX_HISTORY) history.poll()
+
+        // File mirror (debug pulls via run-as). Asynchronous and size-capped so
+        // logging never blocks the caller thread (frequent callers run on main).
+        logExecutor.execute {
+            try {
+                val dir = logDir ?: "/data/user/0/${javaClass.`package`?.name ?: "com.jin.bitperfect.debug"}/files"
+                val f = java.io.File(dir, "applog.txt")
+                if (f.length() > 2L * 1024 * 1024) {
+                    val tail = f.readText().takeLast(512 * 1024)
+                    f.writeText(tail)
+                }
+                java.io.FileOutputStream(f, true).use { out ->
+                    out.write((entry.toString() + "\n").toByteArray())
+                }
+            } catch (_: Throwable) {}
+        }
         
         // Broadcast
         _logs.tryEmit(entry)

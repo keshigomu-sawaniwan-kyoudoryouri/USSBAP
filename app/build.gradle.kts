@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 val keystoreProperties = Properties().apply {
@@ -12,14 +13,14 @@ val keystoreProperties = Properties().apply {
 
 android {
     namespace = "com.jin.bitperfect"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.jin.bitperfect"
         minSdk = 34
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.4.0"
+        versionCode = 12
+        versionName = "1.5.0"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -47,8 +48,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    kotlin {
+        compilerOptions {
+            jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+        }
     }
 
     buildTypes {
@@ -99,8 +102,6 @@ dependencies {
     implementation("androidx.media3:media3-session:$media3Version")
     implementation("androidx.media3:media3-ui:$media3Version")
     implementation("androidx.media3:media3-common:$media3Version")
-    implementation(files("libs/decent-usb-audio-driver-release.aar"))
-    implementation(files("libs/decent-usb-audio-wrapper-media3-release.aar"))
     // Qualcomm QNN build: HTP (Hexagon NPU) and Adreno GPU execution providers.
     implementation("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.26.0")
 
@@ -113,6 +114,12 @@ dependencies {
 
     // Encrypted SharedPreferences for cookie storage
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+
+    // Transpiled SwiftUI UI (Skip → Jetpack Compose), published to mavenLocal
+    implementation("ussbapkit.module:USSBAPKit:unspecified")
+    implementation(platform("androidx.compose:compose-bom:2026.05.01"))
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.compose.runtime:runtime")
 
     // yt-dlp for Android (embedded Python + yt-dlp)
     implementation("dev.ffmpegkit-maintained:yt-dlp-android:2.0.2")

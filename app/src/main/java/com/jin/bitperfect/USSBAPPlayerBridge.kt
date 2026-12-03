@@ -1,0 +1,1303 @@
+package com.jin.bitperfect
+
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import androidx.core.net.toUri
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata as ExoMetadata
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.arthenica.ffmpegkit.FFmpegKitConfig
+import com.arthenica.ffmpegkit.FFprobeKit
+import com.google.common.util.concurrent.MoreExecutors
+import ussbapkit.module.ArtworkCacheShared
+import ussbapkit.module.LyricsResult
+import ussbapkit.module.LyricsState
+import ussbapkit.module.PlaylistImportRequest
+import ussbapkit.module.PlaylistSummary
+import ussbapkit.module.PlayerBridge
+import ussbapkit.module.PlayerModel
+import ussbapkit.module.StreamQuality
+import ussbapkit.module.Track
+import ussbapkit.module.YouTubeVideo
+import ussbapkit.module.registerPlayerBridge
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+
+/**
+ * Kotlin-side [PlayerBridge] implementation. It adapts the transpiled SwiftUI
+ * UI (USSBAPKit) to the existing Android playback engine: MediaController →
+ * AudioPlaybackService, LibraryDB, PlaylistStore, YtStreamHelper,
+ * YtSearchHelper, SecureDownloadManager and LyricsFetcher. The raw UAC2
+ * bit-perfect HAL was removed; the USB jack and DAC detection stay available
+ * through [UsbAudioDetect].
+ */
+class USSBAPPlayerBridge private constructor(private val context: Context) : PlayerBridge() {
+
+    companion object {
+        @Volatile private var instance: USSBAPPlayerBridge? = null
+
+        fun get(context: Context): USSBAPPlayerBridge =
+            instance ?: synchronized(this) {
+                instance ?: USSBAPPlayerBridge(context.applicationContext).also { instance = it }
+            }
+
+        /** Set by MainActivity to open the SAF folder picker for 音乐を追加. */
+        @Volatile var folderPickerHandler: (() -> Unit)? = null
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val bgExecutor = Executors.newCachedThreadPool { r -> Thread(r, "USSBAPBridge").apply { isDaemon = true } }
+
+    /** Pre-downloaded stream artwork lives here; the deck loads it synchronously. */
+    private val artDir: java.io.File by lazy {
+        java.io.File(context.filesDir, "artwork").apply { mkdirs() }
+    }
+
+    /** Cache key for an http thumbnail: the videoId when parseable, else a stable URL hash. */
+    private fun httpThumbKey(thumb: Uri): String {
+        val vid = thumb.path?.let { p -> Regex("/vi/([\\w-]{11})/").find(p)?.groupValues?.get(1) }
+        return vid ?: Integer.toHexString(thumb.toString().hashCode())
+    }
+
+    fun cachedArtworkUri(videoId: String): Uri? {
+        if (videoId.isBlank()) return null
+        val file = java.io.File(artDir, "$videoId.jpg")
+        return file.takeIf { it.exists() && it.length() > 512L }?.let { Uri.fromFile(it) }
+    }
+
+    /** Fetch artwork to local storage; http URLs cannot be decoded on the main thread. */
+    fun prefetchArtwork(videoId: String, url: String?) {
+        if (videoId.isBlank()) return
+        val target = java.io.File(artDir, "$videoId.jpg")
+        if (target.exists()) return
+        val source = url?.takeIf { it.isNotEmpty() } ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        bgExecutor.execute {
+            try {
+                val bytes = java.net.URL(source).openStream().use { it.readBytes() }
+                if (bytes.size > 512) target.writeBytes(bytes)
+            } catch (t: Throwable) {
+                AppLogger.w("BRIDGE", "artwork prefetch failed for $videoId: ${t.message}")
+            }
+        }
+    }
+    private val trackIndex = ConcurrentHashMap<String, MusicItem>()
+    private val db by lazy { LibraryDB(context) }
+
+    /** In-memory mirror of PlaylistStore for the UI. */
+    private val playlists = mutableListOf<Playlist>()
+    private var currentContextSongs: List<MusicItem> = emptyList()
+
+    private val LOCAL_AUDIO_EXTENSIONS = listOf(".flac", ".wav", ".aac", ".m4a", ".mp3", ".dsf", ".dff", ".dsdiff")
+    private val DSD_EXTENSIONS = setOf("dsf", "dff", "dsdiff")
+    private val localCodecCache = ConcurrentHashMap<String, String>()
+
+    private var controller: MediaController? = null
+    private var controllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
+    private var positionTicker: Runnable? = null
+
+    /** Artwork source URI for a UI track (album art or YT thumbnail). */
+    /** The track's playable content URI for local files (artwork extraction). */
+    fun localContentUri(forTrack: Track): Uri? {
+        val item = itemFor(forTrack) ?: return null
+        if (item.format == "YT_STREAM") return null
+        val scheme = item.contentUri.scheme ?: return null
+        return if (scheme == "content" || scheme == "file") item.contentUri else null
+    }
+
+    fun artworkUri(forTrack: Track): Uri? {
+        val item = itemFor(forTrack)
+        if (item != null) {
+            // Prefer the pre-downloaded artwork; plain http URIs cannot be
+            // decoded on the main thread (NetworkOnMainThreadException).
+            // This applies to secure downloads too: their stored thumbnail is
+            // a YouTube CDN URL, which the notification can fetch but the
+            // in-app artwork cache cannot decode synchronously.
+            val thumb = item.albumArtUri
+            val thumbIsHttp = thumb != null && (thumb.scheme == "http" || thumb.scheme == "https")
+            val videoId = item.videoIdOrNull()
+                ?: thumb?.takeIf { thumbIsHttp }?.let { httpThumbKey(it) }
+            if (item.format == "YT_STREAM" || item.format == "SECURE_AUDIO" || item.format == "SECURE_VIDEO") {
+                videoId?.let { videoId2 -> cachedArtworkUri(videoId2)?.let { return it } }
+            }
+            if (thumb != null && thumbIsHttp) {
+                videoId?.let { videoId2 -> prefetchArtwork(videoId2, thumb.toString()) }
+                // Wait for the prefetch instead of handing out an http URI the
+                // UI cannot decode; the next composition picks up the file.
+                return null
+            }
+            if (thumb != null) return thumb
+            // YouTube stream results without a thumbnail still have the
+            // standard CDN artwork; without this the deck shows only the
+            // placeholder gradient.
+            return if (item.format == "YT_STREAM") item.videoIdOrNull()
+                ?.takeIf { it.length == 11 }
+                ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg".toUri() }
+            else null
+        }
+        if (item == null && forTrack.isDownloaded) {
+            SecureDownloadManager.list(context).firstOrNull {
+                "m${"secure-download://${it.id}".toUri().toString().hashCode()}" == forTrack.id
+            }?.let { entry ->
+                val thumb = entry.thumbnail.takeIf { t -> t.isNotEmpty() } ?: return null
+                val key = httpThumbKey(thumb.toUri())
+                cachedArtworkUri(key)?.let { return it }
+                prefetchArtwork(key, thumb)
+                return null
+            }
+        }
+        return null
+    }
+
+    // ------------------------------------------------------------------
+    // Lifecycle
+    // ------------------------------------------------------------------
+
+    /** Bind to [AudioPlaybackService] through a [MediaController]. */
+    fun attach(activity: Context, onConnected: () -> Unit) {
+        if (controller != null) {
+            onConnected()
+            return
+        }
+        val token = SessionToken(activity, android.content.ComponentName(activity, AudioPlaybackService::class.java))
+        val future = MediaController.Builder(activity, token).buildAsync()
+        controllerFuture = future
+        future.addListener({
+            try {
+                val c = future.get()
+                controller = c
+                c.addListener(playerListener)
+                startTicker()
+                pushOutputInfo()
+                pushPlayerState(force = true)
+                onConnected()
+            } catch (t: Throwable) {
+                AppLogger.w("BRIDGE", "MediaController connect failed", t)
+            }
+        }, MoreExecutors.directExecutor())
+    }
+
+    fun detach() {
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        controller?.removeListener(playerListener)
+        controller = null
+        stopTicker()
+    }
+
+    fun onFolderPicked(treeUri: Uri?) {
+        if (treeUri == null) return
+        // Persist the grant across reboots/process restarts (the ephemeral
+        // grant dies as soon as the picker result is consumed).
+        try {
+            context.contentResolver.takePersistableUriPermission(
+                treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (e: SecurityException) {
+            AppLogger.w("BRIDGE", "takePersistableUriPermission failed", e)
+        }
+        scanFolder(treeUri)
+    }
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) { pushPlayerState() }
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { pushPlayerState(force = true) }
+        override fun onPlaybackStateChanged(playbackState: Int) { pushPlayerState() }
+        override fun onEvents(player: Player, events: Player.Events) { pushPlayerState() }
+    }
+
+    private fun startTicker() {
+        if (positionTicker != null) return
+        val runnable = object : Runnable {
+            override fun run() {
+                pushPlayerState()
+                mainHandler.postDelayed(this, 500)
+            }
+        }
+        positionTicker = runnable
+        mainHandler.postDelayed(runnable, 500)
+    }
+
+    private fun stopTicker() {
+        positionTicker?.let { mainHandler.removeCallbacks(it) }
+        positionTicker = null
+    }
+
+    // ------------------------------------------------------------------
+    // Track / MusicItem mapping
+    // ------------------------------------------------------------------
+
+    private fun register(item: MusicItem): Track {
+        val track = toTrack(item)
+        trackIndex[track.id] = item
+        return track
+    }
+
+    private fun toTrack(item: MusicItem): Track {
+        val isYt = item.format == "YT_STREAM"
+        val videoId = item.videoIdOrNull() ?: ""
+        val id = if (isYt && videoId.isNotEmpty()) "yt:$videoId" else "m${item.contentUri.toString().hashCode()}"
+        val format = item.format.ifBlank {
+            item.contentUri.lastPathSegment?.substringAfterLast('.', "")?.uppercase().orEmpty().ifEmpty { "AUDIO" }
+        }
+        return Track(
+            id = id,
+            title = item.title,
+            artist = item.artist,
+            album = item.album,
+            format = if (isYt) "YT" else format,
+            bitDepth = 0,
+            sampleRate = 0.0,
+            bitrate = 0,
+            duration = item.duration / 1000.0,
+            trackNumber = item.trackNumber,
+            artworkData = null,
+            isDownloaded = item.format.startsWith("SECURE_", ignoreCase = true),
+            isStreaming = isYt
+        )
+    }
+
+    private fun MusicItem.videoIdOrNull(): String? {
+        if (format != "YT_STREAM") return null
+        return contentUri.getQueryParameter("v")
+            ?: Regex("[?&]v=([a-zA-Z0-9_-]{11})").find(contentUri.toString())?.groupValues?.get(1)
+            ?: Regex("youtu\\.be/([a-zA-Z0-9_-]{11})").find(contentUri.toString())?.groupValues?.get(1)
+            ?: contentUri.lastPathSegment?.takeIf { it.length == 11 }
+    }
+
+    private fun itemFor(track: Track): MusicItem? {
+        trackIndex[track.id]?.let { return it }
+        if (track.isStreaming) {
+            val videoId = track.videoID ?: return null
+            val item = MusicItem(
+                id = videoId.hashCode().toLong(),
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                trackNumber = 0,
+                duration = (track.duration * 1000).toLong(),
+                contentUri = "https://www.youtube.com/watch?v=$videoId".toUri(),
+                albumArtUri = null,
+                format = "YT_STREAM"
+            )
+            trackIndex[track.id] = item
+            return item
+        }
+        // Secure downloads can be resolved from their store.
+        if (track.isDownloaded) {
+            SecureDownloadManager.list(context).firstOrNull { "m${"secure-download://${it.id}".toUri().toString().hashCode()}" == track.id }?.let { entry ->
+                val item = downloadedMusicItem(entry)
+                trackIndex[track.id] = item
+                return item
+            }
+        }
+        return null
+    }
+
+    private fun downloadedMusicItem(entry: SecureDownloadManager.Entry): MusicItem {
+        val mb = entry.bytes / 1048576.0
+        return MusicItem(
+            id = entry.id.hashCode().toLong(),
+            title = entry.title,
+            artist = "${entry.artist} · ${if (entry.video) "VIDEO" else "AUDIO"} · ${"%.1f".format(mb)} MB",
+            album = "ダウンロード",
+            trackNumber = 0,
+            duration = entry.durationSeconds * 1000L,
+            contentUri = "secure-download://${entry.id}".toUri(),
+            albumArtUri = entry.thumbnail.takeIf { it.isNotEmpty() }?.toUri(),
+            format = if (entry.video) "SECURE_VIDEO" else "SECURE_AUDIO"
+        )
+    }
+
+    private fun downloadedTrack(entry: SecureDownloadManager.Entry): Track {
+        val item = downloadedMusicItem(entry)
+        return register(item)
+    }
+
+    // ------------------------------------------------------------------
+    // Library
+    // ------------------------------------------------------------------
+
+    override fun reloadLibrary() {
+        bgExecutor.execute {
+            val local = try { db.loadAll() } catch (t: Throwable) { AppLogger.w("BRIDGE", "library load failed", t); emptyList() }
+            val downloads = SecureDownloadManager.list(context).map { downloadedTrack(it) }
+            val tracks = local.map { register(it) } + downloads
+            mainHandler.post { PlayerModel.shared.didLoadLibrary(tracks.let { skip.lib.Array(it) }) }
+        }
+    }
+
+    override fun reloadRecent() {
+        bgExecutor.execute {
+            val entries = StreamHistoryStore.load(context).take(24)
+            val tracks = entries.map { entry ->
+                val videoId = YtUrlParser.parse(entry.url).videoId.ifEmpty { entry.url.substringAfter("v=").take(11) }
+                prefetchArtwork(videoId, entry.thumbnailUrl)
+                register(
+                    MusicItem(
+                        id = videoId.hashCode().toLong(),
+                        title = entry.title,
+                        artist = entry.uploader,
+                        album = "YouTube",
+                        trackNumber = 0,
+                        duration = 0L,
+                        contentUri = entry.url.toUri(),
+                        albumArtUri = entry.thumbnailUrl.takeIf { it.isNotEmpty() }?.toUri(),
+                        format = "YT_STREAM"
+                    )
+                )
+            }
+            mainHandler.post { PlayerModel.shared.didLoadRecent(tracks.let { skip.lib.Array(it) }) }
+        }
+    }
+
+    override fun reloadPlaylists() {
+        bgExecutor.execute {
+            playlists.clear()
+            playlists.addAll(PlaylistStore.load(context))
+            val summaries = playlists.map { pl ->
+                PlaylistSummary(id = pl.id.toString(), name = pl.name, trackCount = pl.songs.size, updatedAt = 0.0, sourceID = null)
+            }
+            mainHandler.post { PlayerModel.shared.didLoadPlaylists(summaries.let { skip.lib.Array(it) }) }
+        }
+    }
+
+    override fun requestAddMusic() {
+        mainHandler.post { folderPickerHandler?.invoke() }
+    }
+
+    /** SAF folder scan, mirroring the previous MainActivity scan logic. */
+    fun scanFolder(treeUri: Uri) {
+        backgroundScan(treeUri)
+    }
+
+    fun rescanSavedFolder() {
+        val savedUri = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE).getString("last_folder_uri", null) ?: return
+        val uri = savedUri.toUri()
+        if (context.contentResolver.persistedUriPermissions.any { it.uri == uri }) {
+            backgroundScan(uri, diffOnly = true)
+        }
+    }
+
+    private fun backgroundScan(treeUri: Uri, diffOnly: Boolean = false) {
+        context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
+            .edit().putString("last_folder_uri", treeUri.toString()).apply()
+        val resolver = context.contentResolver
+        bgExecutor.execute {
+            val foundUris = mutableSetOf<String>()
+            val changed = mutableListOf<MusicItem>()
+            var accessLost = false
+            try {
+                androidx.documentfile.provider.DocumentFile.fromTreeUri(context, treeUri)?.let { root ->
+                    walkForDiff(root, db, foundUris, changed)
+                }
+                if (foundUris.isEmpty()) {
+                    // An empty listing is either an empty folder or a revoked
+                    // SAF grant (DocumentFile swallows SecurityException and
+                    // returns nothing). Probe one cached file before pruning,
+                    // so a lost grant never wipes the library DB.
+                    val probe = db.loadAll().firstOrNull()
+                    if (probe != null) {
+                        try {
+                            context.contentResolver.openInputStream(probe.contentUri)?.close()
+                        } catch (e: SecurityException) {
+                            accessLost = true
+                        }
+                    }
+                }
+                if (!accessLost) {
+                    val allCached = db.loadAll().map { it.contentUri.toString() }.toSet()
+                    (allCached - foundUris).forEach { db.deleteFile(it) }
+                }
+            } catch (t: Throwable) {
+                AppLogger.w("BRIDGE", "folder scan failed", t)
+            }
+            if (accessLost) {
+                AppLogger.w("BRIDGE", "SAF grant lost; library cache kept")
+            }
+            val tracks = db.loadAll().map { register(it) } + SecureDownloadManager.list(context).map { downloadedTrack(it) }
+            mainHandler.post {
+                PlayerModel.shared.didLoadLibrary(tracks.let { skip.lib.Array(it) })
+                // The "import finished" dialog belongs to a user-initiated
+                // import (or a scan that actually found changes); showing it
+                // on every app launch is noise.
+                if (accessLost) {
+                    PlayerModel.shared.didReceiveImportMessage("音楽フォルダへのアクセス権が失効しました。「音楽を追加」からフォルダを再選択してください")
+                } else if (!diffOnly || changed.isNotEmpty()) {
+                    PlayerModel.shared.didReceiveImportMessage("ライブラリを読み込みました")
+                }
+            }
+            // Warm the artwork disk cache off the main thread so list rows
+            // never decode covers from FLAC files while scrolling.
+            (ArtworkCacheShared as? com.jin.bitperfect.USSBAPArtworkCache)?.let { cache ->
+                cache.prefetch(db.loadAll().take(160).map { it.contentUri })
+            }
+            // Secure downloads keep a CDN thumbnail; fetch it once so the
+            // playback screen can decode it locally.
+            SecureDownloadManager.list(context).forEach { entry ->
+                val thumb = entry.thumbnail.takeIf { it.isNotEmpty() } ?: return@forEach
+                val key = httpThumbKey(thumb.toUri())
+                if (cachedArtworkUri(key) == null) prefetchArtwork(key, thumb)
+            }
+        }
+    }
+
+    private fun walkForDiff(
+        dir: androidx.documentfile.provider.DocumentFile,
+        db: LibraryDB,
+        foundUris: MutableSet<String>,
+        changed: MutableList<MusicItem>
+    ) {
+        val resolver = context.contentResolver
+        for (f in dir.listFiles()) {
+            if (f.isDirectory) { walkForDiff(f, db, foundUris, changed); continue }
+            val name = f.name ?: continue
+            if (!LOCAL_AUDIO_EXTENSIONS.any { name.endsWith(it, true) }) continue
+            val uriStr = f.uri.toString()
+            foundUris.add(uriStr)
+            val lastMod = f.lastModified()
+            val fileSize = f.length()
+            val cached = db.getCachedInfo(uriStr)
+            if (cached != null && cached.first == lastMod && cached.second == fileSize) continue
+            val ext = name.substringAfterLast('.', "").lowercase()
+            if (ext in DSD_EXTENSIONS) {
+                try {
+                    val info = resolver.openFileDescriptor(f.uri, "r")?.use { pfd ->
+                        java.io.FileInputStream(pfd.fileDescriptor).use { input ->
+                            val size = input.channel.size().takeIf { it > 0L } ?: pfd.statSize
+                            DsdParser.parse(input.channel, size)
+                        }
+                    }
+                    val item = MusicItem(
+                        f.uri.hashCode().toLong(), name.substringBeforeLast('.'), "Unknown",
+                        f.parentFile?.name ?: "Unknown Album", 0, info?.durationMs ?: 0L, f.uri, null, ext
+                    )
+                    db.saveFile(item, lastMod, fileSize)
+                    changed.add(item)
+                } catch (_: Exception) {}
+            } else {
+                val r = MediaMetadataRetriever()
+                try {
+                    resolver.openFileDescriptor(f.uri, "r")?.use { pfd ->
+                        r.setDataSource(pfd.fileDescriptor)
+                        val title = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) ?: name
+                        val artist = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: "Unknown"
+                        val album = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: f.parentFile?.name ?: "Unknown Album"
+                        val duration = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0L
+                        val trackNum = (r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)?.split("/")?.get(0))?.toIntOrNull() ?: 0
+                        val item = MusicItem(f.uri.hashCode().toLong(), title, artist, album, trackNum, duration, f.uri, null)
+                        db.saveFile(item, lastMod, fileSize)
+                        changed.add(item)
+                    }
+                } catch (_: Exception) {} finally { r.release() }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Playback actions
+    // ------------------------------------------------------------------
+
+    override fun select(track: Track, contextTracks: skip.lib.Array<Track>?, autoplay: Boolean) {
+        selectInternal(track, contextTracks, autoplay)
+    }
+
+    override fun select(track: Track, autoplay: Boolean) {
+        selectInternal(track, null, autoplay)
+    }
+
+    private fun selectInternal(track: Track, contextTracks: skip.lib.Array<Track>?, autoplay: Boolean) {
+        val item = itemFor(track) ?: return
+        val requested = contextTracks?.mapNotNull { itemFor(it) } ?: emptyList()
+        // YouTube streams played without a context keep the fast
+        // single-stream path (search results, decks, etc.).
+        if (item.format == "YT_STREAM" && requested.size < 2) {
+            playStreamUrl(item.contentUri.toString())
+            return
+        }
+        // Play within a full context queue so that next/previous and
+        // shuffle have something to move through. Prefer the context the
+        // row was opened from (album / artist / playlist / downloads);
+        // fall back to the current context, then to the whole library.
+        run {
+            val c = controller ?: return
+            var context: List<MusicItem> = requested
+            if (context.size < 2 || context.none { it.id == item.id }) {
+                context = currentContextSongs
+            }
+            if (context.size < 2 || context.none { it.id == item.id }) {
+                val all = db.loadAll().filter { it.format != "YT_STREAM" }
+                if (all.size >= 2 && all.any { it.id == item.id }) {
+                    context = all
+                } else {
+                    context = listOf(item)
+                }
+            }
+            currentContextSongs = context
+            val mediaItems = context.map { if (it.format == "YT_STREAM") buildQueuedStreamMediaItem(it) else buildMediaItem(it) }
+            val startIndex = context.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+            c.setMediaItems(mediaItems, startIndex, 0)
+            c.prepare()
+            if (autoplay) c.play()
+        }
+    }
+
+    override fun enqueue(track: Track) {
+        val c = controller ?: return
+        val item = itemFor(track) ?: return
+        if (item.format == "YT_STREAM") {
+            YtStreamHelper.fetchAndPlay(item.contentUri.toString(), onSuccess = { r ->
+                mainHandler.post { c.addMediaItem(buildStreamMediaItem(r)) }
+            }, onError = { msg ->
+                mainHandler.post { toast(msg) }
+            })
+        } else {
+            c.addMediaItem(buildMediaItem(item))
+        }
+    }
+
+    override fun playNext(track: Track) {
+        val c = controller ?: return
+        val item = itemFor(track) ?: return
+        if (item.format == "YT_STREAM") {
+            YtStreamHelper.fetchAndPlay(item.contentUri.toString(), onSuccess = { r ->
+                mainHandler.post { c.addMediaItem((c.currentMediaItemIndex + 1).coerceAtLeast(0), buildStreamMediaItem(r)) }
+            }, onError = { msg -> mainHandler.post { toast(msg) } })
+        } else {
+            c.addMediaItem((c.currentMediaItemIndex + 1).coerceAtLeast(0), buildMediaItem(item))
+        }
+    }
+
+    override fun play(tracks: skip.lib.Array<Track>, startingAt: Int) {
+        val c = controller ?: return
+        val items = tracks.mapNotNull { itemFor(it) }
+        if (items.isEmpty()) return
+        currentContextSongs = items
+        val mediaItems = items.map { if (it.format == "YT_STREAM") buildQueuedStreamMediaItem(it) else buildMediaItem(it) }
+        c.setMediaItems(mediaItems, startingAt.coerceIn(0, mediaItems.size - 1), 0)
+        c.prepare()
+        c.shuffleModeEnabled = false
+        c.play()
+    }
+
+    override fun playShuffled(tracks: skip.lib.Array<Track>) {
+        val c = controller ?: return
+        // Queue-shuffle style: randomize the queue itself once, then play it
+        // sequentially (the player's own shuffle stays off so the visible
+        // queue order is the play order).
+        val items = tracks.mapNotNull { itemFor(it) }.shuffled()
+        if (items.isEmpty()) return
+        currentContextSongs = items
+        val mediaItems = items.map { if (it.format == "YT_STREAM") buildQueuedStreamMediaItem(it) else buildMediaItem(it) }
+        c.setMediaItems(mediaItems, 0, 0)
+        c.prepare()
+        c.shuffleModeEnabled = false
+        c.play()
+    }
+
+    override fun togglePlay() {
+        val c = controller ?: return
+        if (c.isPlaying) c.pause() else c.play()
+    }
+
+    override fun play() { controller?.play() }
+    override fun pause() { controller?.pause() }
+    override fun next() { controller?.seekToNext() }
+    override fun previous() { controller?.seekToPrevious() }
+    override fun seek(to: Double) { controller?.seekTo((to * 1000).toLong()) }
+
+    override fun setRepeat(enabled: Boolean) {
+        controller?.repeatMode = if (enabled) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+    }
+
+    // ------------------------------------------------------------------
+    // YouTube
+    // ------------------------------------------------------------------
+
+    override fun searchYouTube(query: String) {
+        YtSearchHelper.search(query, onResults = { results ->
+            val videos = results.map { item ->
+                val videoId = YtUrlParser.parse(item.url).videoId.ifEmpty { item.url.substringAfter("v=").take(11) }
+                YouTubeVideo(
+                    id = videoId,
+                    title = item.title,
+                    channel = item.uploader,
+                    duration = item.durationSeconds.toInt(),
+                    thumbnailURL = item.thumbnailUrl.takeIf { it.isNotEmpty() }
+                )
+            }
+            mainHandler.post { PlayerModel.shared.didReceiveYouTubeResults(skip.lib.Array(videos), null) }
+        }, onError = { msg ->
+            mainHandler.post { PlayerModel.shared.didReceiveYouTubeResults(skip.lib.Array(emptyList<YouTubeVideo>()), msg) }
+        })
+    }
+
+    override fun streamYouTube(video: YouTubeVideo) {
+        playStreamUrl("https://www.youtube.com/watch?v=${video.id}")
+    }
+
+    override fun downloadYouTube(video: YouTubeVideo, autoplay: Boolean, playlistID: String?) {
+        val url = "https://www.youtube.com/watch?v=${video.id}"
+        val videoId = video.id
+        YtStreamHelper.fetchAndPlay(url, onSuccess = { result ->
+            val quality = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE).getInt("download_quality", 0)
+            SecureDownloadManager.download(
+                context, result, url,
+                video = false,
+                quality = quality,
+                onProgress = { progress ->
+                    mainHandler.post { PlayerModel.shared.didUpdateDownloadProgress(videoId, progress / 100.0, null) }
+                },
+                onDone = { entry ->
+                    mainHandler.post {
+                        PlayerModel.shared.didUpdateDownloadProgress(videoId, null, null)
+                        toast("保存完了: ${entry.title}")
+                        reloadLibrary()
+                    }
+                },
+                onError = { msg ->
+                    mainHandler.post { PlayerModel.shared.didUpdateDownloadProgress(videoId, null, msg) }
+                }
+            )
+        }, onError = { msg ->
+            mainHandler.post {
+                PlayerModel.shared.didUpdateDownloadProgress(videoId, null, msg)
+                toast(msg)
+            }
+        }, enrichMetadata = false)
+    }
+
+    override fun openInYouTube(track: Track) {
+        val item = itemFor(track) ?: return
+        val source = item.videoIdOrNull()?.let { "https://www.youtube.com/watch?v=$it" }
+            ?: controller?.currentMediaItem?.mediaMetadata?.extras?.getString("source_url")
+        val url = source ?: return
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (t: Throwable) {
+            toast("YouTubeを開けません")
+        }
+    }
+
+    private fun playStreamUrl(url: String) {
+        val c = controller ?: return
+        YtStreamHelper.fetchAndPlay(url = url, onSuccess = { result ->
+            mainHandler.post {
+                c.setMediaItem(buildStreamMediaItem(result, url))
+                currentContextSongs = emptyList()
+                c.prepare(); c.play()
+                StreamHistoryStore.add(context, StreamHistoryStore.Entry(url, result.title, result.uploader, result.thumbnailUrl))
+                SearchRecommendationStore.recordPlay(context, result.title, result.uploader)
+                val videoId = result.videoId.ifEmpty { YtUrlParser.parse(url).videoId }
+                prefetchArtwork(videoId, result.thumbnailUrl)
+                val track = register(
+                    MusicItem(
+                        id = videoId.hashCode().toLong(), title = result.title, artist = result.uploader,
+                        album = "YouTube", trackNumber = 0, duration = result.durationSeconds * 1000L,
+                        contentUri = "https://www.youtube.com/watch?v=$videoId".toUri(),
+                        albumArtUri = result.thumbnailUrl.takeIf { it.isNotEmpty() }?.toUri(),
+                        format = "YT_STREAM"
+                    )
+                )
+                PlayerModel.shared.didUpdatePlayback(track, true, 0.0, result.durationSeconds.toDouble(), false)
+                PlayerModel.shared.didUpdateQueue(skip.lib.Array(emptyList<Track>()))
+            }
+        }, onError = { msg -> mainHandler.post { toast(msg) } })
+    }
+
+    // ------------------------------------------------------------------
+    // Lyrics
+    // ------------------------------------------------------------------
+
+    override fun loadLyrics(title: String, artist: String, album: String, duration: Double, force: Boolean) {
+        LyricsFetcher.fetch(context, title, artist, album, (duration * 1000).toLong()) { result, err ->
+            mainHandler.post {
+                if (result != null) {
+                    val lines = result.lines.map { ussbapkit.module.LyricsLine(time = it.timeMs / 1000.0, text = it.text) }
+                    PlayerModel.shared.didReceiveLyrics(LyricsResult(result.text, result.source, lines.let { skip.lib.Array(it) }), LyricsState.loaded)
+                } else if (err != null) {
+                    PlayerModel.shared.didReceiveLyrics(null, LyricsState.failed(err))
+                } else {
+                    PlayerModel.shared.didReceiveLyrics(null, LyricsState.notFound)
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Playlists
+    // ------------------------------------------------------------------
+
+    override fun createPlaylist(named: String, completion: (PlaylistSummary?) -> Unit) {
+        bgExecutor.execute {
+            val pl = Playlist(System.currentTimeMillis(), named, mutableListOf())
+            synchronized(playlists) { playlists.add(0, pl) }
+            savePlaylists()
+            val summary = PlaylistSummary(id = pl.id.toString(), name = pl.name, trackCount = 0, updatedAt = 0.0, sourceID = null)
+            mainHandler.post {
+                pushPlaylists()
+                completion(summary)
+            }
+        }
+    }
+
+    override fun renamePlaylist(id: String, to: String) {
+        bgExecutor.execute {
+            synchronized(playlists) { playlists.firstOrNull { it.id.toString() == id }?.name = to }
+            savePlaylists()
+            mainHandler.post { pushPlaylists() }
+        }
+    }
+
+    override fun deletePlaylist(id: String) {
+        bgExecutor.execute {
+            synchronized(playlists) { playlists.removeAll { it.id.toString() == id } }
+            savePlaylists()
+            mainHandler.post { pushPlaylists() }
+        }
+    }
+
+    override fun add(track: Track, to: String) {
+        bgExecutor.execute {
+            val item = itemFor(track)
+            synchronized(playlists) { playlists.firstOrNull { it.id.toString() == to }?.let { pl -> item?.let { pl.songs.add(it) } } }
+            savePlaylists()
+            YtStreamHelper.prefetch(item?.contentUri?.toString().orEmpty())
+            mainHandler.post { pushPlaylists() }
+        }
+    }
+
+    override fun remove(track: Track, from: String, completion: () -> Unit) {
+        bgExecutor.execute {
+            val item = itemFor(track)
+            synchronized(playlists) { playlists.firstOrNull { it.id.toString() == from }?.let { pl -> item?.let { pl.songs.removeAll { s -> s.contentUri == it.contentUri } } } }
+            savePlaylists()
+            mainHandler.post { pushPlaylists(); completion() }
+        }
+    }
+
+    override fun tracks(in_: String, completion: (skip.lib.Array<Track>) -> Unit) {
+        bgExecutor.execute {
+            val tracks = synchronized(playlists) {
+                playlists.firstOrNull { it.id.toString() == in_ }?.songs?.map { register(it) } ?: emptyList()
+            }
+            mainHandler.post { completion(tracks.let { skip.lib.Array(it) }) }
+        }
+    }
+
+    private fun savePlaylists() {
+        synchronized(playlists) { PlaylistStore.save(context, playlists) }
+    }
+
+    private fun pushPlaylists() {
+        val summaries = synchronized(playlists) {
+            playlists.map { pl -> PlaylistSummary(id = pl.id.toString(), name = pl.name, trackCount = pl.songs.size, updatedAt = 0.0, sourceID = null) }
+        }
+        PlayerModel.shared.didLoadPlaylists(summaries.let { skip.lib.Array(it) })
+    }
+
+    // ------------------------------------------------------------------
+    // Shared links
+    // ------------------------------------------------------------------
+
+    override fun handleSharedLink(url: String): Boolean {
+        val parsed = YtUrlParser.parse(url)
+        if (parsed.type == YtParsedUrl.Type.UNKNOWN) return false
+        val collectionId = parsed.playlistId
+        when (parsed.type) {
+            YtParsedUrl.Type.WATCH -> {
+                if (collectionId.startsWith("RD")) {
+                    preparePlaylistImport(sourceID = collectionId, videoID = parsed.videoId, mix = true)
+                } else if (collectionId.startsWith("PL") || collectionId.startsWith("OLAK5uy_")) {
+                    preparePlaylistImport(sourceID = collectionId, videoID = parsed.videoId, mix = false)
+                } else {
+                    mainHandler.post { playStreamUrl("https://www.youtube.com/watch?v=${parsed.videoId}") }
+                }
+            }
+            YtParsedUrl.Type.PLAYLIST -> preparePlaylistImport(sourceID = parsed.playlistId, videoID = null, mix = false)
+            YtParsedUrl.Type.MIX -> preparePlaylistImport(sourceID = parsed.playlistId, videoID = parsed.videoId, mix = true)
+            YtParsedUrl.Type.BROWSE -> mainHandler.post { playStreamUrl("https://www.youtube.com/watch?v=${parsed.videoId.ifEmpty { parsed.browseId }}") }
+            YtParsedUrl.Type.UNKNOWN -> {}
+        }
+        return true
+    }
+
+    override fun preparePlaylistImport(sourceID: String, videoID: String?) {
+        // Called from the UI path; treat as a playlist import without seed.
+        preparePlaylistImport(sourceID, videoID, mix = false)
+    }
+
+    private fun preparePlaylistImport(sourceID: String, videoID: String?, mix: Boolean) {
+        val onError = { msg: String ->
+            mainHandler.post {
+                PlayerModel.shared.didReceivePlaylistImport(null)
+                toast("プレイリスト取得失敗: $msg")
+            }
+            Unit
+        }
+        if (mix) {
+            if (videoID == null || videoID.length != 11) { toast("ミックスの起点曲を特定できませんでした"); return }
+            YtStreamHelper.fetchMix(videoID, sourceID, onSuccess = { info ->
+                mainHandler.post { deliverPlaylistImport(info) }
+            }, onError = onError)
+        } else {
+            YtStreamHelper.fetchPlaylist(sourceID, onSuccess = { info ->
+                mainHandler.post { deliverPlaylistImport(info) }
+            }, onError = onError)
+        }
+    }
+
+    private fun deliverPlaylistImport(info: YtPlaylistInfo) {
+        val videos = info.entries.map { entry ->
+            YouTubeVideo(
+                id = entry.videoId,
+                title = entry.title,
+                channel = entry.artist,
+                duration = entry.durationSeconds.toInt(),
+                thumbnailURL = entry.thumbnailUrl.takeIf { it.isNotBlank() }
+            )
+        }
+        if (videos.isEmpty()) {
+            toast("曲が見つかりませんでした")
+            PlayerModel.shared.didReceivePlaylistImport(null)
+            return
+        }
+        PlayerModel.shared.didReceivePlaylistImport(PlaylistImportRequest(sourceID = info.playlistId, title = info.title, videos = videos.let { skip.lib.Array(it) }))
+    }
+
+    override fun confirmPlaylistImport(request: PlaylistImportRequest, download: Boolean) {
+        bgExecutor.execute {
+            val songs = request.videos.map { video ->
+                MusicItem(
+                    id = video.id.hashCode().toLong(),
+                    title = video.title,
+                    artist = video.channel,
+                    album = request.title,
+                    trackNumber = 0,
+                    duration = video.duration * 1000L,
+                    contentUri = "https://www.youtube.com/watch?v=${video.id}".toUri(),
+                    albumArtUri = video.thumbnailURL?.toUri(),
+                    format = "YT_STREAM"
+                )
+            }
+            if (songs.count == 0) {
+                mainHandler.post { PlayerModel.shared.didReceivePlaylistImport(null) }
+                return@execute
+            }
+            val base = request.title.ifBlank { "YouTube Playlist" }
+            val name = synchronized(playlists) {
+                var clean = base.trim().ifBlank { "YouTube Playlist" }
+                if (playlists.none { it.name == clean }) {
+                    clean
+                } else {
+                    var suffix = 2
+                    while (playlists.any { it.name == "$clean ($suffix)" }) suffix++
+                    "$clean ($suffix)"
+                }
+            }
+            val pl = Playlist(System.currentTimeMillis(), name, songs.toMutableList())
+            synchronized(playlists) { playlists.add(0, pl) }
+            savePlaylists()
+            mainHandler.post { pushPlaylists() }
+            if (download) {
+                mainHandler.post { PlayerModel.shared.didUpdatePlaylistImportProgress("ダウンロードを開始します…") }
+                songs.forEachIndexed { index, song ->
+                    val video = request.videos[index]
+                    YtStreamHelper.fetchAndPlay(song.contentUri.toString(), onSuccess = { result ->
+                        val quality = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE).getInt("download_quality", 0)
+                        SecureDownloadManager.download(
+                            context, result, song.contentUri.toString(), video = false, quality = quality,
+                            onProgress = { progress ->
+                                mainHandler.post {
+                                    PlayerModel.shared.didUpdateDownloadProgress(video.id, progress / 100.0, null)
+                                    PlayerModel.shared.didUpdatePlaylistImportProgress("ダウンロード中 ${index + 1}/${songs.count}曲…")
+                                }
+                            },
+                            onDone = { entry ->
+                                mainHandler.post {
+                                    PlayerModel.shared.didUpdateDownloadProgress(video.id, null, null)
+                                    PlayerModel.shared.didUpdatePlaylistImportProgress("ダウンロード中 ${index + 1}/${songs.count}曲…")
+                                    if (index == songs.count - 1) {
+                                        PlayerModel.shared.didUpdatePlaylistImportProgress(null)
+                                        reloadLibrary()
+                                        toast("「$name」に${songs.count}曲を追加しました")
+                                    }
+                                }
+                            },
+                            onError = { msg ->
+                                mainHandler.post {
+                                    PlayerModel.shared.didUpdateDownloadProgress(video.id, null, msg)
+                                    PlayerModel.shared.didUpdatePlaylistImportProgress(null)
+                                }
+                            }
+                        )
+                    }, onError = { msg ->
+                        mainHandler.post { PlayerModel.shared.didUpdateDownloadProgress(video.id, null, msg) }
+                    }, enrichMetadata = false)
+                }
+            } else {
+                mainHandler.post {
+                    PlayerModel.shared.didUpdatePlaylistImportProgress(null)
+                    toast("「$name」に${songs.count}曲を追加しました")
+                }
+            }
+        }
+    }
+
+    override fun cancelPlaylistImport() {
+        PlayerModel.shared.didReceivePlaylistImport(null)
+    }
+
+    // ------------------------------------------------------------------
+    // Audio settings
+    // ------------------------------------------------------------------
+
+    override fun setAIEnabled(enabled: Boolean) {
+        DauControl.userEnabled.set(enabled)
+        context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("stream_dau_enabled", enabled).apply()
+        mainHandler.post { PlayerModel.shared.didUpdateAIRestoration(enabled && DauControl.streamingActive.get(), DauControl.processingMs.toDouble()) }
+    }
+
+    override fun setAIStrength(strength: Double) {
+        DauControl.strength = strength.toFloat()
+        DauControl.autoStrength = false
+        context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
+            .edit().putInt("stream_dau_strength", (strength * 100).toInt()).apply()
+    }
+
+    override fun setEQEnabled(enabled: Boolean) {
+        StreamingDspRuntime.state.enabled = enabled
+        StreamingDspRuntime.save(context)
+        mainHandler.post { PlayerModel.shared.didUpdateEQ(enabled) }
+    }
+
+    override fun setEQPreset(preset: String) {
+        val index = when (preset) {
+            "bass" -> 1
+            "vocal" -> 2
+            "bassVocal" -> 3
+            "vShape" -> 4
+            "clarity" -> 5
+            else -> 0
+        }
+        StreamingDspRuntime.state.applyPreset(index)
+        StreamingDspRuntime.save(context)
+    }
+
+    override fun setEQGains(gains: skip.lib.Array<Double>) {
+        val state = StreamingDspRuntime.state
+        for (i in 0..4) {
+            state.gains[i] = (if (i < gains.count) gains[i] else 0.0).toFloat()
+        }
+        StreamingDspRuntime.save(context)
+    }
+
+    override fun logDebug(message: String) {
+        AppLogger.d("LYRDBG", message)
+    }
+
+    override fun setStreamQuality(quality: StreamQuality) {
+        val value = when (quality) {
+            StreamQuality.high -> 0
+            StreamQuality.medium -> 1
+            StreamQuality.low -> 2
+        }
+        context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
+            .edit().putInt("download_quality", value).apply()
+    }
+
+    // ------------------------------------------------------------------
+    // State push
+    // ------------------------------------------------------------------
+
+    fun pushPlayerState(force: Boolean = false) {
+        val c = controller ?: return
+        val item = c.currentMediaItem
+        val track: Track? = item?.let { trackForMediaItem(it) }
+        val duration = if (c.duration > 0) c.duration / 1000.0 else track?.duration ?: 0.0
+        val queue = (0 until c.mediaItemCount).mapNotNull { i ->
+            trackForMediaItem(c.getMediaItemAt(i))
+        }
+        mainHandler.post {
+            PlayerModel.shared.didUpdatePlayback(
+                current = track,
+                isPlaying = c.isPlaying,
+                position = if (c.duration > 0) (c.currentPosition / 1000.0).coerceIn(0.0, duration) else 0.0,
+                duration = duration,
+                isBuffering = c.playbackState == Player.STATE_BUFFERING
+            )
+            PlayerModel.shared.didUpdateQueue(queue.let { skip.lib.Array(it) })
+        }
+    }
+
+    private fun trackForMediaItem(item: MediaItem): Track? {
+        val uri = item.localConfiguration?.uri?.toString().orEmpty()
+        val videoId = item.mediaMetadata.extras?.getString("source_url")?.let { YtUrlParser.parse(it).videoId }
+            ?: Regex("[?&]v=([a-zA-Z0-9_-]{11})").find(uri)?.groupValues?.get(1)
+        if (item.mediaId == "YT_STREAM") {
+            val vid = videoId ?: uri.substringAfter("ytstream:///").takeIf { it.length == 11 } ?: return null
+            return trackIndex["yt:$vid"]?.let { toTrack(it) } ?: YouTubeVideo(
+                id = vid,
+                title = item.mediaMetadata.title?.toString() ?: "",
+                channel = item.mediaMetadata.artist?.toString() ?: "",
+                duration = ((item.mediaMetadata.extras?.getLong("duration") ?: 0L) / 1000L).toInt(),
+                thumbnailURL = null
+            ).let { video ->
+                val t = register(
+                    MusicItem(
+                        id = vid.hashCode().toLong(), title = video.title, artist = video.channel,
+                        album = "YouTube", trackNumber = 0, duration = video.duration * 1000L,
+                        contentUri = "https://www.youtube.com/watch?v=$vid".toUri(),
+                        albumArtUri = null, format = "YT_STREAM"
+                    )
+                )
+                t
+            }
+        }
+        if (item.mediaId == "COMPRESSED_FILE" || item.mediaId == "DOWNLOADED_VIDEO") {
+            val entryId = uri.removePrefix("slm://")
+            val entry = SecureDownloadManager.list(context).firstOrNull { it.id == entryId } ?: return null
+            return trackIndex["m${"secure-download://${entry.id}".toUri().toString().hashCode()}"]?.let { toTrack(it) } ?: downloadedTrack(entry)
+        }
+        if (uri.startsWith("file:") || uri.startsWith("content:")) {
+            return trackIndex["m${uri.hashCode()}"]?.let { toTrack(it) } ?: run {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    context.contentResolver.openFileDescriptor(uri.toUri(), "r")?.use { pfd ->
+                        retriever.setDataSource(pfd.fileDescriptor)
+                        val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) ?: uri.substringAfterLast('/')
+                        val artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: "Unknown"
+                        val album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: "Unknown"
+                        val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0L
+                        register(MusicItem(uri.hashCode().toLong(), title, artist, album, 0, duration, uri.toUri(), null, ""))
+                    }
+                } catch (_: Throwable) { null }
+            }
+        }
+        return null
+    }
+
+    private fun pushOutputInfo() {
+        val usbConnected = try {
+            UsbAudioDetect.isConnected(context)
+        } catch (_: Throwable) { false }
+        val deviceName = BitPerfectStatus.deviceName
+        val title = "OUTPUT"
+        val detail = when {
+            usbConnected && deviceName.isNotEmpty() -> deviceName
+            usbConnected -> "USB DAC"
+            else -> "SPEAKER"
+        }
+        val line = when {
+            usbConnected -> "USB · READY"
+            else -> "SYSTEM OUTPUT"
+        }
+        val rate = BitPerfectStatus.sampleRate.takeIf { it > 0 }?.toDouble() ?: 48000.0
+        PlayerModel.shared.didUpdateOutput(title = title, detail = detail, line = line, rate = rate, usesPlayerItem = false)
+    }
+
+    /** Call from USB attach/detach receivers to keep the SIGNAL DECK fresh. */
+    fun onUsbStateChanged() {
+        mainHandler.post { pushOutputInfo() }
+    }
+
+    /** Push the stored DSP / DAU state into the model once at startup. */
+    fun syncModelWithEngine() {
+        val dauEnabled = try {
+            context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE).getBoolean("stream_dau_enabled", true)
+        } catch (_: Throwable) { true }
+        val strength = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE).getInt("stream_dau_strength", 68) / 100.0
+        val eqEnabled = StreamingDspRuntime.state.enabled
+        val qualityValue = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE).getInt("download_quality", 0)
+        val quality = when (qualityValue) {
+            0 -> StreamQuality.high
+            1 -> StreamQuality.medium
+            else -> StreamQuality.low
+        }
+        mainHandler.post {
+            PlayerModel.shared.aiStrength = strength
+            PlayerModel.shared.aiRestorationEnabled = dauEnabled
+            PlayerModel.shared.eqEnabled = eqEnabled
+            PlayerModel.shared.streamQuality = quality
+            PlayerModel.shared.eqApplied = eqEnabled
+            PlayerModel.shared.didUpdateAIRestoration(dauEnabled && DauControl.streamingActive.get(), DauControl.processingMs.toDouble())
+        }
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+    }
+
+    // ------------------------------------------------------------------
+    // MediaItem builders (ported from the previous MainActivity)
+    // ------------------------------------------------------------------
+
+    fun buildSecureMediaItem(entry: SecureDownloadManager.Entry): MediaItem {
+        val meta = ExoMetadata.Builder()
+            .setTitle(entry.title)
+            .setArtist(entry.artist)
+            .setArtworkUri(entry.thumbnail.takeIf { it.isNotEmpty() }?.toUri())
+            .setExtras(Bundle().apply {
+                putString("source_url", entry.sourceUrl)
+                putString("source_format", if (entry.video) "mp4" else "aac")
+                putLong("duration", entry.durationSeconds * 1000L)
+            })
+            .build()
+        return MediaItem.Builder()
+            .setUri("slm://${entry.id}".toUri())
+            .setMediaId(if (entry.video) "DOWNLOADED_VIDEO" else "COMPRESSED_FILE")
+            .setMediaMetadata(meta)
+            .build()
+    }
+
+    fun buildMediaItem(item: MusicItem): MediaItem {
+        if (item.format.startsWith("SECURE_", ignoreCase = true)) {
+            SecureDownloadManager.list(context).firstOrNull { it.id.hashCode().toLong() == item.id }?.let { return buildSecureMediaItem(it) }
+        }
+        val ext = item.contentUri.lastPathSegment?.substringAfterLast('.', "")?.lowercase().orEmpty()
+        val f = item.format.lowercase().ifBlank { detectLocalFormat(item.contentUri, ext) }
+        val dsd = f in DSD_EXTENSIONS
+        val alac = f == "alac"
+        val compressed = f in setOf("mp3", "aac", "opus", "ogg", "vorbis", "wma") || (f == "m4a" && !alac)
+        val mid = when {
+            dsd -> "DSD_FILE"
+            alac -> "ALAC_FILE"
+            compressed -> "COMPRESSED_FILE"
+            else -> "NORMAL_FILE"
+        }
+        val extras = Bundle().apply {
+            putLong("duration", item.duration)
+            putString("source_format", f)
+            if (dsd) {
+                try {
+                    context.contentResolver.openFileDescriptor(item.contentUri, "r")?.use { pfd ->
+                        java.io.FileInputStream(pfd.fileDescriptor).use { input ->
+                            val fileSize = input.channel.size().takeIf { it > 0L } ?: pfd.statSize
+                            DsdParser.parse(input.channel, fileSize)?.let { info ->
+                                putInt("dsd_rate", info.sampleRate)
+                                putInt("dsd_channels", info.channels)
+                                putString("dsd_container", info.container.name)
+                                putString("dsd_label", info.dsdLabel)
+                                if (item.duration <= 0L) putLong("duration", info.durationMs)
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }
+        }
+        return MediaItem.Builder().setUri(item.contentUri).setMediaId(mid).setMediaMetadata(
+            ExoMetadata.Builder()
+                .setTitle(item.title)
+                .setArtist(item.artist)
+                .setAlbumTitle(item.album)
+                .setArtworkUri(item.albumArtUri ?: item.contentUri)
+                .setExtras(extras)
+                .build()
+        ).build()
+    }
+
+    fun buildStreamMediaItem(result: YtAudioResult, sourceUrl: String = "https://www.youtube.com/watch?v=${result.videoId}"): MediaItem {
+        val playbackUrl = result.audioUrl
+            .ifEmpty { result.muxedUrl }
+            .ifEmpty { result.videoUrl }
+        val mime = runCatching { playbackUrl.toUri().getQueryParameter("mime") }.getOrNull().orEmpty()
+        val codec = when {
+            mime.contains("mp4", true) -> "AAC"
+            mime.contains("webm", true) || mime.contains("ogg", true) -> "OPUS"
+            mime.contains("mpeg", true) -> "MP3"
+            else -> "STREAM"
+        }
+        val meta = ExoMetadata.Builder().setTitle(result.title).setArtist(result.uploader)
+            .setExtras(Bundle().apply {
+                putString("source_url", sourceUrl)
+                putString("source_format", "stream")
+                putString("source_codec", codec)
+                putInt("source_bitrate", result.bestBitrate)
+                putLong("duration", result.durationSeconds * 1000L)
+            })
+        if (result.thumbnailUrl.isNotEmpty()) meta.setArtworkUri(result.thumbnailUrl.toUri())
+        // Use the ytstream pseudo-URI instead of pinning the resolved googlevideo
+        // URL: YouTube revokes pinned CDN URLs within seconds (SABR/PO-token
+        // enforcement) and the pinned URL then fails with HTTP 403 mid-stream.
+        // With ytstream://, AudioPlaybackService's ResolvingDataSource resolves a
+        // fresh URL on every (re)open, so playback survives server-side revokes.
+        return MediaItem.Builder().setUri("ytstream:///${result.videoId}").setMediaId("YT_STREAM")
+            .setMediaMetadata(meta.build()).build()
+    }
+
+    fun buildQueuedStreamMediaItem(song: MusicItem): MediaItem {
+        val sourceUrl = song.contentUri.toString()
+        val videoId = song.videoIdOrNull().orEmpty()
+        val metadata = ExoMetadata.Builder()
+            .setTitle(song.title)
+            .setArtist(song.artist)
+            .setAlbumTitle(song.album)
+            .setExtras(Bundle().apply {
+                putString("source_url", sourceUrl)
+                putString("source_format", "stream")
+                putLong("duration", song.duration)
+            })
+        if (song.albumArtUri != null) metadata.setArtworkUri(song.albumArtUri)
+        return MediaItem.Builder()
+            .setUri("ytstream:///$videoId")
+            .setMediaId("YT_STREAM")
+            .setMediaMetadata(metadata.build())
+            .build()
+    }
+
+    private fun detectLocalFormat(uri: Uri, ext: String): String {
+        if (ext != "m4a" && ext != "mp4") return ext
+        val key = uri.toString()
+        localCodecCache[key]?.let { return it }
+        var mime = ""
+        try {
+            val extractor = android.media.MediaExtractor()
+            try {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { extractor.setDataSource(it.fileDescriptor) }
+                for (i in 0 until extractor.trackCount) {
+                    val trackMime = extractor.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME) ?: continue
+                    if (trackMime.startsWith("audio/")) { mime = trackMime.lowercase(); break }
+                }
+            } finally {
+                extractor.release()
+            }
+        } catch (_: Throwable) {}
+        val fourcc = try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(1024 * 1024)
+                val count = input.read(buffer)
+                val text = String(buffer, 0, count.coerceAtLeast(0), Charsets.ISO_8859_1)
+                when {
+                    text.contains("alac") -> "alac"
+                    text.contains("mp4a") -> "aac"
+                    else -> ""
+                }
+            }.orEmpty()
+        } catch (_: Throwable) { "" }
+        val format = when {
+            fourcc == "alac" || mime.contains("alac") -> "alac"
+            fourcc == "aac" || mime.contains("mp4a") || mime.contains("aac") -> "aac"
+            else -> {
+                val codec = try {
+                    val parameter = FFmpegKitConfig.getSafParameterForRead(context, uri)
+                    FFprobeKit.getMediaInformation(parameter).mediaInformation
+                        ?.streams?.firstOrNull { it.type == "audio" }?.codec?.lowercase().orEmpty()
+                } catch (_: Throwable) { "" }
+                if (codec == "alac") "alac" else if (codec.isNotEmpty()) "aac" else "m4a"
+            }
+        }
+        localCodecCache[key] = format
+        return format
+    }
+}

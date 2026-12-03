@@ -44,9 +44,6 @@ import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.FFmpegKitConfig
 import com.arthenica.ffmpegkit.FFmpegSession
 import com.arthenica.ffmpegkit.FFprobeKit
-import com.decent.usbaudio.media3.UsbAudioSink
-import com.decent.usbaudio.media3.UsbAudioSinkConfig
-import com.decent.usbaudio.UsbAudioDevice
 import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -68,23 +65,20 @@ enum class AlacPlaybackState {
 @UnstableApi
 class AudioPlaybackService : MediaSessionService() {
     companion object {
-        const val ACTION_REFRESH_USB_EXCLUSIVE = "com.jin.bitperfect.REFRESH_USB_EXCLUSIVE"
-        const val ACTION_REFRESH_USB_VOLUME = "com.jin.bitperfect.REFRESH_USB_VOLUME"
-        val usbSinkConfig = UsbAudioSinkConfig(bitPerfectEnabled = false, forceRouteToSpeaker = true)
+        const val ACTION_REFRESH_USB_DETECTION = "com.jin.bitperfect.REFRESH_USB_DETECTION"
     }
     private val streamingDsp = StreamingDspController()
-    private var directUsbSink: UsbAudioSink? = null
     @Volatile private var mainIsPlaying = false
     private var highResAnalyzerThread: Thread? = null
     @Volatile private var highResAnalyzerStop = false
     private var highResAnalyzerSession = 0L
+    /** Auto-retry budget per YT_STREAM media item, reset on item transition. */
+    private val ytRetryAttempts = mutableMapOf<String, Int>()
     private lateinit var systemAudioManager: AudioManager
-    private var exclusiveFocusRequest: AudioFocusRequest? = null
-    private var focusIsExclusive = false
     @Volatile private var resumeAfterTransientFocusLoss = false
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            mainHandler.postDelayed({ refreshUsbExclusiveOwnership() }, 250)
+            mainHandler.postDelayed({ refreshUsbDeviceDetection() }, 250)
         }
     }
 
@@ -135,22 +129,9 @@ class AudioPlaybackService : MediaSessionService() {
         StreamingDspRuntime.load(this)
         try { YtStreamHelper.init(applicationContext) } catch (t: Throwable) { AppLogger.w("YT", "init in service failed", t) }
         StreamingDspRuntime.controller = streamingDsp
-        // DIRECT_USB must install the raw UAC2 sink before ExoPlayer builds its
-        // renderer. Otherwise the UI claims direct output while PCM uses only
-        // the ordinary Android AudioTrack path.
-        usbSinkConfig.bitPerfectEnabled = UsbOutputMode.load(this) == UsbOutputMode.DIRECT_USB
-        usbSinkConfig.softwareVolumeEnabled = UsbVolumeControl.loadMode(this) == UsbVolumeControl.SOFTWARE
-        usbSinkConfig.softwareVolume = UsbVolumeControl.loadLevel(this)
-        usbSinkConfig.streamStateListener = { active, rate, depth, device ->
-            BitPerfectStatus.isActive = active
-            BitPerfectStatus.mode = "DIRECT USB"
-            BitPerfectStatus.sampleRate = rate
-            BitPerfectStatus.bitDepth = depth
-            BitPerfectStatus.deviceName = device.orEmpty()
-        }
         systemAudioManager = getSystemService(AudioManager::class.java)
         registerReceiver(usbReceiver, IntentFilter().apply { addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED); addAction(UsbManager.ACTION_USB_DEVICE_DETACHED) })
-        refreshUsbExclusiveOwnership()
+        refreshUsbDeviceDetection()
 
         val prefs = getSharedPreferences("BitPerfectPrefs", MODE_PRIVATE)
         DauControl.userEnabled.set(prefs.getBoolean("stream_dau_enabled", true))
@@ -160,15 +141,13 @@ class AudioPlaybackService : MediaSessionService() {
 
         val factory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
-                val delegate = DefaultAudioSink.Builder(context)
+                // System audio route only: the raw UAC2 bit-perfect HAL path
+                // was removed. DAU restoration stays in the processor chain.
+                return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .setAudioProcessors(arrayOf(dauProcessor))
                     .build()
-                // Keep the wrapper installed even when another output mode is
-                // selected at service startup; the mode can change at runtime
-                // without recreating ExoPlayer's audio renderer.
-                return UsbAudioSink(delegate, context, usbSinkConfig).also { directUsbSink = it }
             }
         }.setMediaCodecSelector { m, _, _ ->
             if (currentBackend == PlaybackBackend.FFMPEG) emptyList() else MediaCodecSelector.DEFAULT.getDecoderInfos(m, false, false)
@@ -235,7 +214,6 @@ class AudioPlaybackService : MediaSessionService() {
             .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
             .build()
         exoPlayer = basePlayer
-        directUsbSink?.attachToPlayer(basePlayer)
 
         val playerWrapper = object : ForwardingPlayer(basePlayer) {
             override fun addListener(listener: Player.Listener) {
@@ -349,7 +327,7 @@ class AudioPlaybackService : MediaSessionService() {
                         .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                         .any { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
                 } catch (_: Exception) { false }
-                if (hasDsd || (UsbOutputMode.load(this@AudioPlaybackService) == UsbOutputMode.HAL_API && (hasAlac || usbNow) && !(hasDauMedia && DauControl.userEnabled.get()))) {
+                if (hasDsd || hasAlac) {
                     currentBackend = PlaybackBackend.FFMPEG
                 }
                 // Select the PCM transport before ExoPlayer configures its
@@ -392,12 +370,12 @@ class AudioPlaybackService : MediaSessionService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 mainIsPlaying = isPlaying
                 if (isPlaying) {
-                    if (UsbOutputMode.load(this@AudioPlaybackService) == UsbOutputMode.DIRECT_USB) requestExclusiveAudioFocus()
-                    else requestStandardAudioFocus(p)
+                    requestStandardAudioFocus(p)
                 }
             }
             override fun onMediaItemTransition(m: MediaItem?, r: Int) {
                 stopHighResAnalyzer()
+                ytRetryAttempts.clear()
                 if (m == null) return
                 
                 // ALAC_FILE: MediaCodecでデコード不可のため常にバイパス
@@ -416,23 +394,16 @@ class AudioPlaybackService : MediaSessionService() {
                         .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                         .any { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
                 } catch (_: Exception) { false }
-                val usbMode = UsbOutputMode.load(this@AudioPlaybackService)
                 val localUriText = m.localConfiguration?.uri?.toString()?.lowercase().orEmpty()
                 val isFlacLocal = !isYtStream && localUriText.endsWith(".flac") &&
                     (localUriText.startsWith("file:") || localUriText.startsWith("content:"))
-                // The raw UAC2 sink is only safe for local FLAC, where the
-                // native engine knows the exact source depth and rate. Sending
-                // compressed/DAU audio through the same raw stream can make the
-                // DAC run at twice the intended rate on some UAC2 devices.
-                // DIRECT_USB routes ExoPlayer PCM through UsbAudioSink.
-                // DSD is always decoded to PCM via FFmpeg (direct DoP/Native
-                // output was removed) and therefore never enters the raw path.
-                usbSinkConfig.bitPerfectEnabled = usbMode == UsbOutputMode.DIRECT_USB
-                val localFlacBypass = isFlacLocal && isHighResLocal(m.localConfiguration?.uri) &&
-                    (usbMode == UsbOutputMode.HAL_API || usbMode == UsbOutputMode.OFF)
-                val useBypass = (isDsd || isAlac || ((usbMode == UsbOutputMode.HAL_API) && usbConnected && !isYtStream) || localFlacBypass) &&
+                // Local lossless and DSD bypass the DSP chain entirely; the raw
+                // UAC2 bit-perfect HAL path was removed, so everything plays
+                // through the system audio route.
+                val localFlacBypass = isFlacLocal && isHighResLocal(m.localConfiguration?.uri)
+                val useBypass = (isDsd || isAlac || localFlacBypass) &&
                     !(isCompressed && DauControl.userEnabled.get())
-                AppLogger.i("PLAYER", ">>> Transition: ${m.mediaMetadata.title} (mode=$usbMode ALAC=$isAlac DSD=$isDsd YT=$isYtStream COMPRESSED=$isCompressed USB=$usbConnected bypass=$useBypass)")
+                AppLogger.i("PLAYER", ">>> Transition: ${m.mediaMetadata.title} (ALAC=$isAlac DSD=$isDsd YT=$isYtStream COMPRESSED=$isCompressed USB=$usbConnected bypass=$useBypass)")
 
                 if (isDsd) {
                     // DSD is PCM-conversion only: FFmpeg decodes DSF/DFF to
@@ -449,9 +420,6 @@ class AudioPlaybackService : MediaSessionService() {
                     currentAlacItem = null
                     BitPerfectStatus.isActive = false
                     stopBypass()
-                    if (usbMode == UsbOutputMode.DIRECT_USB && isFlacLocal && isHighResLocal(m.localConfiguration?.uri)) {
-                        startHighResAnalyzer(m)
-                    }
                 }
             }
             override fun onAudioSessionIdChanged(audioSessionId: Int) { streamingDsp.attach(audioSessionId) }
@@ -480,33 +448,45 @@ class AudioPlaybackService : MediaSessionService() {
                 val source = item.mediaMetadata.extras?.getString("source_url") ?: return
                 val videoId = YtUrlParser.parse(source).videoId
                 if (videoId.isNotEmpty()) StreamUrlCache.remove(this@AudioPlaybackService, videoId)
+                // Auto-retry: a resolved CDN URL can be revoked within seconds
+                // (SABR/PO-token enforcement) and surfaces as an HTTP 403. The
+                // ytstream URI re-resolves a fresh URL on every open, so a
+                // bounded prepare+play cycle transparently recovers.
+                val ioError = error.errorCode in intArrayOf(
+                    PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                )
+                if (ioError) {
+                    val attempts = (ytRetryAttempts[item.mediaId] ?: 0) + 1
+                    if (attempts <= 2) {
+                        ytRetryAttempts[item.mediaId] = attempts
+                        val resumeMs = p.currentPosition
+                        AppLogger.i("PLAYER", "YT auto-retry #$attempts videoId=$videoId resume=${resumeMs}ms")
+                        mainHandler.post {
+                            p.seekTo(p.currentMediaItemIndex, resumeMs)
+                            p.prepare()
+                            p.play()
+                        }
+                    }
+                }
             }
         })
     }
 
-    private fun requestExclusiveAudioFocus() {
-        if (Build.VERSION.SDK_INT < 26) return
-        if (!focusIsExclusive) {
-            exclusiveFocusRequest?.let { systemAudioManager.abandonAudioFocusRequest(it) }
-            exclusiveFocusRequest = null
-        }
-        val request = exclusiveFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
-            .setAudioAttributes(PlatformAudioAttributes.Builder().setUsage(PlatformAudioAttributes.USAGE_MEDIA).setContentType(PlatformAudioAttributes.CONTENT_TYPE_MUSIC).build())
-            .setOnAudioFocusChangeListener { change ->
-                if (change < 0 && UsbOutputMode.load(this) == UsbOutputMode.DIRECT_USB) {
-                    // USB exclusive mode owns the physical DAC. Do not pause or tear down
-                    // the native stream when another application asks for focus.
-                    mainHandler.postDelayed({ requestExclusiveAudioFocus() }, 120)
-                }
-            }
-            .build().also { exclusiveFocusRequest = it; focusIsExclusive = true }
-        systemAudioManager.requestAudioFocus(request)
-    }
+    /**
+     * Single reusable AudioFocusRequest. Re-building the request on every
+     * track change made each new request steal focus from our own previous
+     * request; the stale listener then received AUDIOFOCUS_LOSS and paused
+     * the player right after the track change (pausing at ~0 position).
+     * Re-requesting the SAME instance while holding focus is a no-op.
+     */
+    private var focusRequest: AudioFocusRequest? = null
 
     private fun requestStandardAudioFocus(player: ExoPlayer) {
         if (Build.VERSION.SDK_INT < 26) return
-        exclusiveFocusRequest?.let { systemAudioManager.abandonAudioFocusRequest(it) }
-        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        val request = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(PlatformAudioAttributes.Builder().setUsage(PlatformAudioAttributes.USAGE_MEDIA).setContentType(PlatformAudioAttributes.CONTENT_TYPE_MUSIC).build())
             .setOnAudioFocusChangeListener { change ->
                 mainHandler.post {
@@ -526,38 +506,25 @@ class AudioPlaybackService : MediaSessionService() {
                 }
             }
             .build()
-        exclusiveFocusRequest = request
-        focusIsExclusive = false
+            .also { focusRequest = it }
         systemAudioManager.requestAudioFocus(request)
     }
 
-    private fun refreshUsbExclusiveOwnership() {
-        val driver = UsbAudioDevice.getInstance(applicationContext)
-        val device = driver.findUsbAudioDevice()
-        val exclusive = UsbOutputMode.load(this) == UsbOutputMode.DIRECT_USB && device != null
-        usbSinkConfig.bitPerfectEnabled = exclusive
-        if (exclusive && driver.hasPermission(device!!)) {
-            // Keep one claimed connection for both PCM and DSD. Opening it here
-            // also ensures that a cold start already has a valid fd when the
-            // first PCM buffer reaches UsbAudioSink.
-            val info = driver.openDevice(device)
-            if (info != null) {
-                BitPerfectStatus.mode = "DIRECT USB"
-                BitPerfectStatus.deviceName = info.deviceName
-                requestExclusiveAudioFocus()
-                AppLogger.i("USB_EXCLUSIVE", "DAC claimed for direct PCM/DSD: ${info.deviceName}")
-            }
-        } else if (!exclusive) {
-            exclusiveFocusRequest?.let { if (Build.VERSION.SDK_INT >= 26) systemAudioManager.abandonAudioFocusRequest(it) }
-            exclusiveFocusRequest = null
-            focusIsExclusive = false
-            if (!BitPerfectStatus.isActive) driver.closeDevice()
+    /** Detection only: keep the USB DAC presence info fresh for the UI. */
+    private fun refreshUsbDeviceDetection() {
+        val manager = getSystemService(Context.USB_SERVICE) as UsbManager
+        val device = UsbAudioDetect.find(manager)
+        if (device == null) {
+            BitPerfectStatus.mode = "SYSTEM"
+            BitPerfectStatus.deviceName = ""
+        } else {
+            BitPerfectStatus.mode = "USB"
+            BitPerfectStatus.deviceName = UsbAudioDetect.describe(device)
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_REFRESH_USB_EXCLUSIVE) refreshUsbExclusiveOwnership()
-        if (intent?.action == ACTION_REFRESH_USB_VOLUME) directUsbSink?.refreshSoftwareVolume()
+        if (intent?.action == ACTION_REFRESH_USB_DETECTION) refreshUsbDeviceDetection()
         super.onStartCommand(intent, flags, startId)
         // Keep the MediaSession owner around if the OEM temporarily detaches
         // every controller while showing Recents or the lock screen.
@@ -1120,5 +1087,5 @@ class AudioPlaybackService : MediaSessionService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
-    override fun onDestroy() { stopHighResAnalyzer(); try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}; exclusiveFocusRequest?.let { if (Build.VERSION.SDK_INT >= 26) systemAudioManager.abandonAudioFocusRequest(it) }; DauControl.streamingActive.set(false); streamingDsp.release(); StreamingDspRuntime.controller=null; stopBypass(); exoPlayer?.release(); mediaSession?.release(); UsbAudioDevice.getInstance(applicationContext).closeDevice(); super.onDestroy() }
+    override fun onDestroy() { stopHighResAnalyzer(); try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}; DauControl.streamingActive.set(false); streamingDsp.release(); StreamingDspRuntime.controller=null; stopBypass(); exoPlayer?.release(); mediaSession?.release(); super.onDestroy() }
 }

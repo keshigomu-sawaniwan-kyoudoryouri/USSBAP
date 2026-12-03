@@ -1,0 +1,152 @@
+import Foundation
+
+
+/// Seam between the transpiled UI and the host platform. On Android the app
+/// registers a Kotlin subclass at startup; the UI never touches platform APIs
+/// directly.
+open class PlayerBridge {
+    public init() {
+    }
+
+    // MARK: Library data
+
+    open func reloadLibrary() {
+    }
+
+    open func reloadPlaylists() {
+    }
+
+    open func reloadRecent() {
+    }
+
+    // MARK: Playback actions
+
+    open func select(_ track: Track, contextTracks: [Track]?, autoplay: Bool) {
+    }
+
+    open func select(_ track: Track, autoplay: Bool) {
+    }
+
+    open func enqueue(_ track: Track) {
+    }
+
+    open func playNext(_ track: Track) {
+    }
+
+    open func play(tracks: [Track], startingAt index: Int) {
+    }
+
+    open func playShuffled(_ tracks: [Track]) {
+    }
+
+    open func togglePlay() {
+    }
+
+    open func play() {
+    }
+
+    open func pause() {
+    }
+
+    open func next() {
+    }
+
+    open func previous() {
+    }
+
+    open func seek(to seconds: Double) {
+    }
+
+    open func setRepeat(_ enabled: Bool) {
+    }
+
+    // MARK: YouTube
+
+    open func searchYouTube(_ query: String) {
+    }
+
+    open func streamYouTube(_ video: YouTubeVideo) {
+    }
+
+    open func downloadYouTube(_ video: YouTubeVideo, autoplay: Bool, playlistID: String?) {
+    }
+
+    open func openInYouTube(_ track: Track) {
+    }
+
+    // MARK: Lyrics
+
+    open func loadLyrics(title: String, artist: String, album: String, duration: Double, force: Bool) {
+    }
+
+    // MARK: Playlists
+
+    open func createPlaylist(named name: String, completion: (PlaylistSummary?) -> Void) {
+        completion(nil)
+    }
+
+    open func renamePlaylist(_ id: String, to name: String) {
+    }
+
+    open func deletePlaylist(_ id: String) {
+    }
+
+    open func add(_ track: Track, to playlistID: String) {
+    }
+
+    open func remove(_ track: Track, from playlistID: String, completion: () -> Void) {
+        completion()
+    }
+
+    open func tracks(in playlistID: String, completion: ([Track]) -> Void) {
+        completion([])
+    }
+
+    // MARK: Shared links and import
+
+    open func handleSharedLink(_ url: String) -> Bool {
+        false
+    }
+
+    open func preparePlaylistImport(sourceID: String, videoID: String?) {
+    }
+
+    open func confirmPlaylistImport(_ request: PlaylistImportRequest, download: Bool) {
+    }
+
+    open func cancelPlaylistImport() {
+    }
+
+    open func requestAddMusic() {
+    }
+
+    // MARK: Audio settings
+
+    open func setAIEnabled(_ enabled: Bool) {
+    }
+
+    open func setAIStrength(_ strength: Double) {
+    }
+
+    open func setEQEnabled(_ enabled: Bool) {
+    }
+
+    open func setEQPreset(_ preset: String) {
+    }
+
+    open func setEQGains(_ gains: [Double]) {
+    }
+
+    open func setStreamQuality(_ quality: StreamQuality) {
+    }
+
+    open func logDebug(_ message: String) {
+    }
+}
+
+/// Registered by the host application at startup.
+public var sharedPlayerBridge: PlayerBridge? = nil
+
+public func registerPlayerBridge(_ bridge: PlayerBridge?) {
+    sharedPlayerBridge = bridge
+}
