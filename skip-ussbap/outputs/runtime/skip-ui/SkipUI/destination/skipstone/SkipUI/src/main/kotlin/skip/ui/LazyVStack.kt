@@ -89,7 +89,7 @@ class LazyVStack: View, Renderable, skip.lib.SwiftProjecting {
                                     // Already on screen: animate straight to the
                                     // centered offset. The old snap-to-top followed
                                     // by a settle pass made every line change jump.
-                                    val delta = ((viewport - visible.size) / 2f) - visible.offset
+                                    val delta = visible.offset - ((viewport - visible.size) / 2f)
                                     if (Animation.isInWithAnimation) {
                                         listState.animateScrollBy(delta, tween(durationMillis = 300, easing = FastOutSlowInEasing))
                                     } else {
@@ -101,7 +101,7 @@ class LazyVStack: View, Renderable, skip.lib.SwiftProjecting {
                                     listState.scrollToItem(itemIndex)
                                     val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == itemIndex }
                                     if (info != null) {
-                                        val delta = ((viewport - info.size) / 2f) - info.offset
+                                        val delta = info.offset - ((viewport - info.size) / 2f)
                                         if (Animation.isInWithAnimation) {
                                             listState.animateScrollBy(delta, tween(durationMillis = 300, easing = FastOutSlowInEasing))
                                         } else {
