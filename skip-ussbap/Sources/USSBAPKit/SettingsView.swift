@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var showLicenses = false
     @State private var showDisclosure = false
     @State private var showStreamQuality = false
+    @State private var showDownloadManager = false
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -28,6 +29,10 @@ struct SettingsView: View {
 
                 NeonRowButton(title: "再生音質", detail: player.streamQuality.title) {
                     showStreamQuality = true
+                }
+
+                NeonRowButton(title: "ダウンロード音源の管理", detail: "\(player.downloadList.count) 曲") {
+                    showDownloadManager = true
                 }
 
                 Text("低 = 48 kbps、中 = 128 kbps、高 = その動画の最高音質（通常 130 kbps 前後）。選択は保存され、再生中のストリームにもすぐ反映されます。64 kbps は YouTube の M4A にはないため、中は 128 kbps にしています。")
@@ -61,6 +66,10 @@ struct SettingsView: View {
         .sheet(isPresented: $showPlaybackSettings) {
             PlaybackSettingsView(player: player)
         }
+        .sheet(isPresented: $showDownloadManager) {
+            DownloadManageView(player: player)
+        }
+        .onAppear { player.fetchDownloadList() }
         .sheet(isPresented: $showLicenses) {
             LicensesView(mode: LicensesView.Mode.licenses)
         }
@@ -118,7 +127,7 @@ struct SettingsView: View {
                 .padding(.top, 2)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Build: 12")
+                Text("Build: 17")
                 Text("Minimum: Android 14 (API 34)")
                 Text("Audio Engine: ExoPlayer (Media3) / FFmpeg")
                 Text("License: GPL-3.0")

@@ -53,6 +53,16 @@ open class PlayerBridge {
 
     open fun searchYouTube(query: String) = Unit
 
+    open fun searchYouTube(query: String, mode: String) = Unit
+
+    open fun searchYouTubePlaylists(query: String) = Unit
+
+    open fun refreshPlaylist(id: String) = Unit
+
+    open fun fetchDownloadList() = Unit
+
+    open fun deleteDownloadIds(ids: Array<String>) = Unit
+
     open fun streamYouTube(video: YouTubeVideo) = Unit
 
     open fun downloadYouTube(video: YouTubeVideo, autoplay: Boolean, playlistID: String?) = Unit

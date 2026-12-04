@@ -101,6 +101,36 @@ class PlayerModel: ObservableObject {
         }
     internal var _youtubeSearchError: skip.model.Published<String?> = skip.model.Published(null)
 
+    internal var isSearchingYouTubePlaylists: Boolean
+        get() = _isSearchingYouTubePlaylists.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _isSearchingYouTubePlaylists.wrappedValue = newValue
+        }
+    internal var _isSearchingYouTubePlaylists: skip.model.Published<Boolean> = skip.model.Published(false)
+    internal var youtubePlaylists: Array<YouTubePlaylist>
+        get() = _youtubePlaylists.wrappedValue.sref({ this.youtubePlaylists = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _youtubePlaylists.wrappedValue = newValue.sref()
+        }
+    internal var _youtubePlaylists: skip.model.Published<Array<YouTubePlaylist>> = skip.model.Published(arrayOf())
+    internal var youtubePlaylistError: String?
+        get() = _youtubePlaylistError.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _youtubePlaylistError.wrappedValue = newValue
+        }
+    internal var _youtubePlaylistError: skip.model.Published<String?> = skip.model.Published(null)
+
+    internal var downloadList: Array<DownloadInfo>
+        get() = _downloadList.wrappedValue.sref({ this.downloadList = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _downloadList.wrappedValue = newValue.sref()
+        }
+    internal var _downloadList: skip.model.Published<Array<DownloadInfo>> = skip.model.Published(arrayOf())
+
     internal var downloadProgress: Dictionary<String, Double>
         get() = _downloadProgress.wrappedValue.sref({ this.downloadProgress = it })
         private set(newValue) {
@@ -513,14 +543,55 @@ class PlayerModel: ObservableObject {
 
     // MARK: YouTube
 
-    internal fun searchYouTube(rawQuery: String) {
+    internal fun searchYouTube(rawQuery: String, mode: String = "normal") {
         val query = rawQuery.trimmingCharacters(in_ = CharacterSet.whitespacesAndNewlines)
         if (query.isEmpty) {
             return
         }
         isSearchingYouTube = true
         youtubeSearchError = null
-        sharedPlayerBridge?.searchYouTube(query)
+        sharedPlayerBridge?.searchYouTube(query, mode = mode)
+    }
+
+    /// Search YouTube Music for curated "Presenting <artist>" playlists.
+    internal fun searchYouTubePlaylists(rawQuery: String) {
+        val query = rawQuery.trimmingCharacters(in_ = CharacterSet.whitespacesAndNewlines)
+        if (query.isEmpty) {
+            return
+        }
+        isSearchingYouTubePlaylists = true
+        youtubePlaylistError = null
+        youtubePlaylists = arrayOf()
+        sharedPlayerBridge?.searchYouTubePlaylists(query)
+    }
+
+    /// Import a found "Presenting …" playlist through the normal import flow.
+    internal fun importYouTubePlaylist(playlist: YouTubePlaylist) {
+        sharedPlayerBridge?.preparePlaylistImport(sourceID = playlist.id, videoID = null)
+    }
+
+    /// Re-fetch an imported YouTube playlist and append new tracks.
+    internal fun refreshPlaylist(playlist: PlaylistSummary) {
+        sharedPlayerBridge?.refreshPlaylist(playlist.id)
+    }
+
+    // MARK: Download management
+
+    internal fun fetchDownloadList() {
+        sharedPlayerBridge?.fetchDownloadList()
+    }
+
+    /// Delete one downloaded track (row long-press menu).
+    internal fun deleteDownload(track: Track) {
+        sharedPlayerBridge?.deleteDownloadIds(arrayOf(track.id))
+    }
+
+    /// Delete the selected downloads from the management screen.
+    internal fun deleteDownloads(items: Array<DownloadInfo>) {
+        if (items.isEmpty) {
+            return
+        }
+        sharedPlayerBridge?.deleteDownloadIds(items.map { it -> it.id })
     }
 
     internal fun streamYouTube(video: YouTubeVideo) {
@@ -636,6 +707,17 @@ class PlayerModel: ObservableObject {
         queueTracks = tracks
     }
 
+    /// Replace one track in the lists after the host probes its format
+    /// specs (sample rate / bit depth / bitrate).
+    fun didUpdateTrackSpec(track: Track) {
+        library = library.map { it -> if (it.id == track.id) track else it }
+        recentTracks = recentTracks.map { it -> if (it.id == track.id) track else it }
+        queueTracks = queueTracks.map { it -> if (it.id == track.id) track else it }
+        if (current?.id == track.id) {
+            current = track
+        }
+    }
+
     fun didUpdatePlayback(current: Track?, isPlaying: Boolean, position: Double, duration: Double, isBuffering: Boolean) {
         val previousID = this.current?.id
         this.current = current
@@ -686,7 +768,18 @@ class PlayerModel: ObservableObject {
         pendingPlaylistImport = request
         if (request == null) {
             playlistImportProgress = null
+            isSearchingYouTubePlaylists = false
         }
+    }
+
+    fun didReceiveYouTubePlaylists(playlists: Array<YouTubePlaylist>, error: String?) {
+        youtubePlaylists = playlists
+        youtubePlaylistError = error
+        isSearchingYouTubePlaylists = false
+    }
+
+    fun didReceiveDownloadList(items: Array<DownloadInfo>) {
+        downloadList = items
     }
 
     fun didUpdatePlaylistImportProgress(progress: String?) {

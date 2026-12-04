@@ -65,6 +65,21 @@ open class PlayerBridge {
     open func searchYouTube(_ query: String) {
     }
 
+    open func searchYouTube(_ query: String, mode: String) {
+    }
+
+    open func searchYouTubePlaylists(_ query: String) {
+    }
+
+    open func refreshPlaylist(_ id: String) {
+    }
+
+    open func fetchDownloadList() {
+    }
+
+    open func deleteDownloadIds(_ ids: [String]) {
+    }
+
     open func streamYouTube(_ video: YouTubeVideo) {
     }
 

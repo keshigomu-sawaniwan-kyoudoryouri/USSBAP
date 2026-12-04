@@ -331,6 +331,28 @@ internal class PlaylistDetailView: View {
                                         ComposeResult.ok
                                     }
                                 }.Compose(composectx)
+                                if (playlist.sourceID != null) {
+                                    Button(action = { -> player.refreshPlaylist(playlist) }, label = { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            HStack(spacing = 5.0) { ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    Image(systemName = "arrow.clockwise")
+                                                        .font(Font.system(size = 12.0, weight = Font.Weight.semibold)).Compose(composectx)
+                                                    Text(LocalizedStringKey(stringLiteral = "YouTubeから更新"))
+                                                        .font(Font.system(size = 12.0, weight = Font.Weight.bold)).Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
+                                            }
+                                            .foregroundColor(Theme.accent)
+                                            .padding(Edge.Set.horizontal, 12.0)
+                                            .padding(Edge.Set.vertical, 7.0)
+                                            .background(Capsule().fill(Theme.cardElevated))
+                                            .overlay(Capsule().stroke(Theme.accent.opacity(0.4), lineWidth = 1.0)).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    })
+                                    .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+                                }
 
                                 ForEach(tracks) { track ->
                                     ComposeBuilder { composectx: ComposeContext ->

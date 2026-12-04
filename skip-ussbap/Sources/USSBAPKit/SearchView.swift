@@ -6,12 +6,29 @@ struct SearchView: View {
 
     @State private var query = ""
     @State private var savedIDs: Set<String> = []
+    @State private var ytMode: YouTubeSearchMode = .normal
 
     enum SearchMode: String, CaseIterable, Identifiable {
         case local = "ローカル"
         case youtube = "YouTube"
 
         var id: String { rawValue }
+    }
+
+    enum YouTubeSearchMode: String, CaseIterable, Identifiable {
+        case normal = "通常"
+        case artist = "アーティスト名"
+        case presenting = "Presenting"
+
+        var id: String { rawValue }
+
+        var bridgeMode: String {
+            switch self {
+            case .normal: return "normal"
+            case .artist: return "artist"
+            case .presenting: return "presenting"
+            }
+        }
     }
 
     private var trimmed: String {
@@ -36,6 +53,9 @@ struct SearchView: View {
                     .foregroundColor(Theme.secondaryText)
 
                 modePicker
+                if mode == .youtube {
+                    ytModePicker
+                }
                 searchField
 
                 if mode == .local {
@@ -81,7 +101,9 @@ struct SearchView: View {
                 .font(.system(size: 17, weight: .medium))
                 .foregroundColor(Theme.accent)
 
-            TextField(mode == .local ? "曲名・アーティスト名" : "YouTube で検索", text: $query)
+            TextField(mode == .local ? "曲名・アーティスト名"
+                      : (ytMode == .presenting ? "アーティスト名（Presentingを検索）" : "YouTube で検索"),
+                      text: $query)
                 .font(.system(size: 15))
                 .foregroundColor(.white)
                 .tint(Theme.accent)
@@ -116,7 +138,37 @@ struct SearchView: View {
 
     private func runSearch() {
         if mode == .youtube {
-            player.searchYouTube(trimmed)
+            switch ytMode {
+            case .normal:
+                player.searchYouTube(trimmed, mode: "normal")
+            case .artist:
+                player.searchYouTube(trimmed, mode: "artist")
+            case .presenting:
+                player.searchYouTubePlaylists(trimmed)
+            }
+        }
+    }
+
+    // MARK: YouTube search mode
+
+    private var ytModePicker: some View {
+        HStack(spacing: 8) {
+            ForEach(YouTubeSearchMode.allCases) { item in
+                Button {
+                    ytMode = item
+                } label: {
+                    ZStack {
+                        Capsule().fill(ytMode == item ? Theme.accent : Theme.cardElevated)
+                        Text(item.rawValue)
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(ytMode == item ? Color.black.opacity(0.9) : Color.white)
+                            .padding(.horizontal, 8)
+                    }
+                    .frame(height: 28)
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 
@@ -187,6 +239,102 @@ struct SearchView: View {
     // MARK: YouTube results
 
     private var youtubeSection: some View {
+        if ytMode == .presenting {
+            presentingSection
+        } else {
+            youtubeVideoSection
+        }
+    }
+
+    private var presentingSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(player.isSearchingYouTubePlaylists ? "検索中…" : "Presenting プレイリスト")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(Theme.accent)
+                Spacer()
+                Text("\(player.youtubePlaylists.count) 件")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(Theme.tertiaryText)
+            }
+            .padding(.top, 2)
+
+            if let error = player.youtubePlaylistError {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.alert)
+            }
+
+            ForEach(player.youtubePlaylists) { playlist in
+                presentingCard(playlist)
+            }
+
+            if player.youtubePlaylists.isEmpty,
+               !player.isSearchingYouTubePlaylists,
+               player.youtubePlaylistError == nil {
+                VStack(spacing: 6) {
+                    Text("Presenting プレイリストを検索")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white)
+                    Text("アーティスト名を入れて検索すると、YouTube Music の『Presenting ○○』プレイリストが見つかります。見つかったプレイリストは『追加』でライブラリに取り込めます。")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.secondaryText)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 40)
+            }
+        }
+    }
+
+    private func presentingCard(_ playlist: YouTubePlaylist) -> some View {
+        ShellCard(padding: 12) {
+            HStack(alignment: .top, spacing: 11) {
+                if let text = playlist.thumbnailURL, let url = URL(string: text) {
+                    AsyncImage(url: url, scale: 1.0, content: { image in
+                        image.resizable().aspectRatio(contentMode: ContentMode.fill)
+                    }, placeholder: {
+                        Rectangle().fill(Theme.cardElevated)
+                    })
+                    .frame(width: 74, height: 74)
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                } else {
+                    Rectangle().fill(Theme.cardElevated)
+                        .frame(width: 74, height: 74)
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(playlist.title)
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(.white)
+                        .lineLimit(2)
+
+                    if !playlist.subtitle.isEmpty {
+                        Text(playlist.subtitle)
+                            .font(.system(size: 11))
+                            .foregroundColor(Theme.secondaryText)
+                            .lineLimit(1)
+                    }
+
+                    Text("PLAYLIST")
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundColor(Theme.tertiaryText)
+                }
+
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 7) {
+                compactButton("追加", prominent: true) {
+                    player.importYouTubePlaylist(playlist)
+                }
+            }
+            .padding(.top, 11)
+        }
+    }
+
+    private var youtubeVideoSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 Text(player.isSearchingYouTube ? "検索中…" : "YouTube の検索結果")

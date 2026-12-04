@@ -622,6 +622,14 @@ struct TrackRow: View {
                     Label("プレイリストに追加", systemImage: "music.note.list")
                 }
             }
+
+            if track.isDownloaded {
+                Button {
+                    player.deleteDownload(track)
+                } label: {
+                    Label("ダウンロードを削除", systemImage: "trash")
+                }
+            }
         }
     }
 }

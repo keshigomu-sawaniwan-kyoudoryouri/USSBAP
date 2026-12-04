@@ -48,6 +48,12 @@ internal class SettingsView: View {
             _showStreamQuality.wrappedValue = newValue
         }
     private var _showStreamQuality: skip.ui.State<Boolean>
+    private var showDownloadManager: Boolean
+        get() = _showDownloadManager.wrappedValue
+        set(newValue) {
+            _showDownloadManager.wrappedValue = newValue
+        }
+    private var _showDownloadManager: skip.ui.State<Boolean>
 
     override fun body(): View {
         return ComposeBuilder { composectx: ComposeContext ->
@@ -66,6 +72,8 @@ internal class SettingsView: View {
                                 .padding(Edge.Set.top, 10.0).Compose(composectx)
 
                             NeonRowButton(title = "再生音質", detail = player.streamQuality.title) { -> showStreamQuality = true }.Compose(composectx)
+
+                            NeonRowButton(title = "ダウンロード音源の管理", detail = "${player.downloadList.count} 曲") { -> showDownloadManager = true }.Compose(composectx)
 
                             Text(LocalizedStringKey(stringLiteral = "低 = 48 kbps、中 = 128 kbps、高 = その動画の最高音質（通常 130 kbps 前後）。選択は保存され、再生中のストリームにもすぐ反映されます。64 kbps は YouTube の M4A にはないため、中は 128 kbps にしています。"))
                                 .font(Font.system(size = 10.0))
@@ -101,6 +109,13 @@ internal class SettingsView: View {
                     ComposeResult.ok
                 }
             }
+            .sheet(isPresented = Binding({ _showDownloadManager.wrappedValue }, { it -> _showDownloadManager.wrappedValue = it })) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    DownloadManageView(player = player).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .onAppear { -> player.fetchDownloadList() }
             .sheet(isPresented = Binding({ _showLicenses.wrappedValue }, { it -> _showLicenses.wrappedValue = it })) { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     LicensesView(mode = LicensesView.Mode.licenses).Compose(composectx)
@@ -155,6 +170,9 @@ internal class SettingsView: View {
         val rememberedshowStreamQuality by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showStreamQuality) }
         _showStreamQuality = rememberedshowStreamQuality
 
+        val rememberedshowDownloadManager by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showDownloadManager) }
+        _showDownloadManager = rememberedshowDownloadManager
+
         this.dismiss = EnvironmentValues.shared.dismiss
 
         return super.Evaluate(context, options)
@@ -207,7 +225,7 @@ internal class SettingsView: View {
 
                     VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->
                         ComposeBuilder { composectx: ComposeContext ->
-                            Text(LocalizedStringKey(stringLiteral = "Build: 12")).Compose(composectx)
+                            Text(LocalizedStringKey(stringLiteral = "Build: 17")).Compose(composectx)
                             Text(LocalizedStringKey(stringLiteral = "Minimum: Android 14 (API 34)")).Compose(composectx)
                             Text(LocalizedStringKey(stringLiteral = "Audio Engine: ExoPlayer (Media3) / FFmpeg")).Compose(composectx)
                             Text(LocalizedStringKey(stringLiteral = "License: GPL-3.0")).Compose(composectx)
@@ -223,12 +241,13 @@ internal class SettingsView: View {
             .padding(Edge.Set.bottom, 4.0)
         }
 
-    private constructor(player: PlayerModel, showPlaybackSettings: Boolean = false, showLicenses: Boolean = false, showDisclosure: Boolean = false, showStreamQuality: Boolean = false, privatep: Nothing? = null) {
+    private constructor(player: PlayerModel, showPlaybackSettings: Boolean = false, showLicenses: Boolean = false, showDisclosure: Boolean = false, showStreamQuality: Boolean = false, showDownloadManager: Boolean = false, privatep: Nothing? = null) {
         this._player = skip.ui.Bindable(player)
         this._showPlaybackSettings = skip.ui.State(showPlaybackSettings)
         this._showLicenses = skip.ui.State(showLicenses)
         this._showDisclosure = skip.ui.State(showDisclosure)
         this._showStreamQuality = skip.ui.State(showStreamQuality)
+        this._showDownloadManager = skip.ui.State(showDownloadManager)
     }
 
     constructor(player: PlayerModel): this(player = player, privatep = null) {

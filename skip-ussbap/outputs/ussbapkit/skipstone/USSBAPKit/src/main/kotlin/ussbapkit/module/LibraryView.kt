@@ -834,6 +834,15 @@ internal class TrackRow: View, MutableStruct {
                             }
                         }).Compose(composectx)
                     }
+
+                    if (track.isDownloaded) {
+                        Button(action = { -> player.deleteDownload(track) }, label = { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                Label(LocalizedStringKey(stringLiteral = "ダウンロードを削除"), systemImage = "trash").Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }).Compose(composectx)
+                    }
                     ComposeResult.ok
                 }
             }.Compose(composectx)

@@ -20,6 +20,12 @@ public final class PlayerModel: ObservableObject {
     @Published private(set) var isSearchingYouTube = false
     @Published private(set) var youtubeSearchError: String?
 
+    @Published private(set) var isSearchingYouTubePlaylists = false
+    @Published private(set) var youtubePlaylists: [YouTubePlaylist] = []
+    @Published private(set) var youtubePlaylistError: String?
+
+    @Published private(set) var downloadList: [DownloadInfo] = []
+
     @Published private(set) var downloadProgress: [String: Double] = [:]
     @Published private(set) var downloadErrors: [String: String] = [:]
     @Published private(set) var isBufferingStream = false
@@ -266,12 +272,49 @@ public final class PlayerModel: ObservableObject {
 
     // MARK: YouTube
 
-    func searchYouTube(_ rawQuery: String) {
+    func searchYouTube(_ rawQuery: String, mode: String = "normal") {
         let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
         isSearchingYouTube = true
         youtubeSearchError = nil
-        sharedPlayerBridge?.searchYouTube(query)
+        sharedPlayerBridge?.searchYouTube(query, mode: mode)
+    }
+
+    /// Search YouTube Music for curated "Presenting <artist>" playlists.
+    func searchYouTubePlaylists(_ rawQuery: String) {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        isSearchingYouTubePlaylists = true
+        youtubePlaylistError = nil
+        youtubePlaylists = []
+        sharedPlayerBridge?.searchYouTubePlaylists(query)
+    }
+
+    /// Import a found "Presenting …" playlist through the normal import flow.
+    func importYouTubePlaylist(_ playlist: YouTubePlaylist) {
+        sharedPlayerBridge?.preparePlaylistImport(sourceID: playlist.id, videoID: nil)
+    }
+
+    /// Re-fetch an imported YouTube playlist and append new tracks.
+    func refreshPlaylist(_ playlist: PlaylistSummary) {
+        sharedPlayerBridge?.refreshPlaylist(playlist.id)
+    }
+
+    // MARK: Download management
+
+    func fetchDownloadList() {
+        sharedPlayerBridge?.fetchDownloadList()
+    }
+
+    /// Delete one downloaded track (row long-press menu).
+    func deleteDownload(_ track: Track) {
+        sharedPlayerBridge?.deleteDownloadIds([track.id])
+    }
+
+    /// Delete the selected downloads from the management screen.
+    func deleteDownloads(_ items: [DownloadInfo]) {
+        guard !items.isEmpty else { return }
+        sharedPlayerBridge?.deleteDownloadIds(items.map { $0.id })
     }
 
     func streamYouTube(_ video: YouTubeVideo) {
@@ -367,6 +410,15 @@ public final class PlayerModel: ObservableObject {
         queueTracks = tracks
     }
 
+    /// Replace one track in the lists after the host probes its format
+    /// specs (sample rate / bit depth / bitrate).
+    public func didUpdateTrackSpec(_ track: Track) {
+        library = library.map { $0.id == track.id ? track : $0 }
+        recentTracks = recentTracks.map { $0.id == track.id ? track : $0 }
+        queueTracks = queueTracks.map { $0.id == track.id ? track : $0 }
+        if current?.id == track.id { current = track }
+    }
+
     public func didUpdatePlayback(current: Track?, isPlaying: Bool, position: Double, duration: Double, isBuffering: Bool) {
         let previousID = self.current?.id
         self.current = current
@@ -417,7 +469,18 @@ public final class PlayerModel: ObservableObject {
         pendingPlaylistImport = request
         if request == nil {
             playlistImportProgress = nil
+            isSearchingYouTubePlaylists = false
         }
+    }
+
+    public func didReceiveYouTubePlaylists(_ playlists: [YouTubePlaylist], error: String?) {
+        youtubePlaylists = playlists
+        youtubePlaylistError = error
+        isSearchingYouTubePlaylists = false
+    }
+
+    public func didReceiveDownloadList(_ items: [DownloadInfo]) {
+        downloadList = items
     }
 
     public func didUpdatePlaylistImportProgress(_ progress: String?) {

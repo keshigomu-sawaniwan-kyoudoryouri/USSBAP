@@ -175,6 +175,24 @@ struct PlaylistDetailView: View {
                             player.playShuffled(tracks: tracks)
                         }
                     }
+                    if playlist.sourceID != nil {
+                        Button {
+                            player.refreshPlaylist(playlist)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text("YouTubeから更新")
+                                    .font(.system(size: 12, weight: .bold))
+                            }
+                            .foregroundColor(Theme.accent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Theme.cardElevated))
+                            .overlay(Capsule().stroke(Theme.accent.opacity(0.4), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
 
                     ForEach(tracks) { track in
                         HStack(spacing: 4) {

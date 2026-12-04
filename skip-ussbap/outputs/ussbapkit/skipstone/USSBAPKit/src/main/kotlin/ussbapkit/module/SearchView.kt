@@ -41,6 +41,12 @@ internal class SearchView: View {
             _savedIDs.wrappedValue = newValue.sref()
         }
     private var _savedIDs: skip.ui.State<Set<String>>
+    private var ytMode: SearchView.YouTubeSearchMode
+        get() = _ytMode.wrappedValue
+        set(newValue) {
+            _ytMode.wrappedValue = newValue
+        }
+    private var _ytMode: skip.ui.State<SearchView.YouTubeSearchMode>
 
     @androidx.annotation.Keep
     internal enum class SearchMode(override val rawValue: String, @Suppress("UNUSED_PARAMETER") unusedp: Nothing? = null): CaseIterable, Identifiable<String>, RawRepresentable<String> {
@@ -62,6 +68,40 @@ internal class SearchView: View {
 
             override val allCases: Array<SearchView.SearchMode>
                 get() = arrayOf(local, youtube)
+        }
+    }
+
+    @androidx.annotation.Keep
+    internal enum class YouTubeSearchMode(override val rawValue: String, @Suppress("UNUSED_PARAMETER") unusedp: Nothing? = null): CaseIterable, Identifiable<String>, RawRepresentable<String> {
+        normal("通常"),
+        artist("アーティスト名"),
+        presenting("Presenting");
+
+        override val id: String
+            get() = rawValue
+
+        internal val bridgeMode: String
+            get() {
+                when (this) {
+                    SearchView.YouTubeSearchMode.normal -> return "normal"
+                    SearchView.YouTubeSearchMode.artist -> return "artist"
+                    SearchView.YouTubeSearchMode.presenting -> return "presenting"
+                }
+            }
+
+        @androidx.annotation.Keep
+        companion object: CaseIterableCompanion<SearchView.YouTubeSearchMode> {
+            fun init(rawValue: String): SearchView.YouTubeSearchMode? {
+                return when (rawValue) {
+                    "通常" -> YouTubeSearchMode.normal
+                    "アーティスト名" -> YouTubeSearchMode.artist
+                    "Presenting" -> YouTubeSearchMode.presenting
+                    else -> null
+                }
+            }
+
+            override val allCases: Array<SearchView.YouTubeSearchMode>
+                get() = arrayOf(normal, artist, presenting)
         }
     }
 
@@ -88,6 +128,9 @@ internal class SearchView: View {
                                 .foregroundColor(Theme.secondaryText).Compose(composectx)
 
                             modePicker.Compose(composectx)
+                            if (mode == SearchView.SearchMode.youtube) {
+                                ytModePicker.Compose(composectx)
+                            }
                             searchField.Compose(composectx)
 
                             if (mode == SearchView.SearchMode.local) {
@@ -115,6 +158,9 @@ internal class SearchView: View {
 
         val rememberedsavedIDs by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Set<String>>, Any>) { mutableStateOf(_savedIDs) }
         _savedIDs = rememberedsavedIDs
+
+        val rememberedytMode by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<SearchView.YouTubeSearchMode>, Any>) { mutableStateOf(_ytMode) }
+        _ytMode = rememberedytMode
 
         return super.Evaluate(context, options)
     }
@@ -163,7 +209,7 @@ internal class SearchView: View {
                         .font(Font.system(size = 17.0, weight = Font.Weight.medium))
                         .foregroundColor(Theme.accent).Compose(composectx)
 
-                    TextField(if (mode == SearchView.SearchMode.local) "曲名・アーティスト名" else "YouTube で検索", text = Binding({ _query.wrappedValue }, { it -> _query.wrappedValue = it }))
+                    TextField(if (mode == SearchView.SearchMode.local) "曲名・アーティスト名" else (if (ytMode == SearchView.YouTubeSearchMode.presenting) "アーティスト名（Presentingを検索）" else "YouTube で検索"), text = Binding({ _query.wrappedValue }, { it -> _query.wrappedValue = it }))
                         .font(Font.system(size = 15.0))
                         .foregroundColor(Color.white)
                         .tint(Theme.accent)
@@ -202,9 +248,47 @@ internal class SearchView: View {
 
     private fun runSearch() {
         if (mode == SearchView.SearchMode.youtube) {
-            player.searchYouTube(trimmed)
+            when (ytMode) {
+                SearchView.YouTubeSearchMode.normal -> player.searchYouTube(trimmed, mode = "normal")
+                SearchView.YouTubeSearchMode.artist -> player.searchYouTube(trimmed, mode = "artist")
+                SearchView.YouTubeSearchMode.presenting -> player.searchYouTubePlaylists(trimmed)
+            }
         }
     }
+
+    // MARK: YouTube search mode
+
+    private val ytModePicker: View
+        get() {
+            return HStack(spacing = 8.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    ForEach(YouTubeSearchMode.allCases) { item ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            Button(action = { -> ytMode = item }, label = { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    ZStack { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Capsule().fill(if (ytMode == item) Theme.accent else Theme.cardElevated).Compose(composectx)
+                                            Text(item.rawValue)
+                                                .font(Font.system(size = 12.0, weight = Font.Weight.bold))
+                                                .foregroundColor(if (ytMode == item) Color.black.opacity(0.9) else Color.white)
+                                                .padding(Edge.Set.horizontal, 8.0).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }
+                                    .frame(height = 28.0)
+                                    .frame(maxWidth = Double.infinity).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            })
+                            .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+        }
 
     // MARK: Local results
 
@@ -302,6 +386,145 @@ internal class SearchView: View {
 
     private val youtubeSection: View
         get() {
+            return if (ytMode == SearchView.YouTubeSearchMode.presenting) {
+                presentingSection
+            } else {
+                youtubeVideoSection
+            }
+        }
+
+    private val presentingSection: View
+        get() {
+            return VStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    HStack(alignment = VerticalAlignment.firstTextBaseline) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            Text(if (player.isSearchingYouTubePlaylists) "検索中…" else "Presenting プレイリスト")
+                                .font(Font.system(size = 17.0, weight = Font.Weight.bold))
+                                .foregroundColor(Theme.accent).Compose(composectx)
+                            Spacer().Compose(composectx)
+                            Text({
+                                val str = LocalizedStringKey.StringInterpolation(literalCapacity = 0, interpolationCount = 0)
+                                str.appendInterpolation(player.youtubePlaylists.count)
+                                str.appendLiteral(" 件")
+                                LocalizedStringKey(stringInterpolation = str)
+                            }())
+                                .font(Font.system(size = 10.0, design = Font.Design.monospaced))
+                                .foregroundColor(Theme.tertiaryText).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .padding(Edge.Set.top, 2.0).Compose(composectx)
+
+                    player.youtubePlaylistError?.let { error ->
+                        Text(error)
+                            .font(Font.system(size = 11.0))
+                            .foregroundColor(Theme.alert).Compose(composectx)
+                    }
+
+                    ForEach(player.youtubePlaylists) { playlist ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            presentingCard(playlist).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+
+                    if (player.youtubePlaylists.isEmpty && !player.isSearchingYouTubePlaylists && (player.youtubePlaylistError == null)) {
+                        VStack(spacing = 6.0) { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                Text(LocalizedStringKey(stringLiteral = "Presenting プレイリストを検索"))
+                                    .font(Font.system(size = 14.0, weight = Font.Weight.semibold))
+                                    .foregroundColor(Color.white).Compose(composectx)
+                                Text(LocalizedStringKey(stringLiteral = "アーティスト名を入れて検索すると、YouTube Music の『Presenting ○○』プレイリストが見つかります。見つかったプレイリストは『追加』でライブラリに取り込めます。"))
+                                    .font(Font.system(size = 11.0))
+                                    .foregroundColor(Theme.secondaryText)
+                                    .multilineTextAlignment(TextAlignment.center).Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }
+                        .frame(maxWidth = Double.infinity)
+                        .padding(Edge.Set.vertical, 40.0).Compose(composectx)
+                    }
+                    ComposeResult.ok
+                }
+            }
+        }
+
+    private fun presentingCard(playlist: YouTubePlaylist): View {
+        return ShellCard(padding = 12.0) { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                HStack(alignment = VerticalAlignment.top, spacing = 11.0) { ->
+                    ComposeBuilder { composectx: ComposeContext ->
+                        val matchtarget_0 = playlist.thumbnailURL
+                        if (matchtarget_0 != null) {
+                            val text = matchtarget_0
+                            val matchtarget_1 = (try { URL(string = text) } catch (_: NullReturnException) { null })
+                            if (matchtarget_1 != null) {
+                                val url = matchtarget_1
+                                AsyncImage(url = url, scale = 1.0, content = { image ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        image.resizable().aspectRatio(contentMode = ContentMode.fill).Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }, placeholder = { ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        Rectangle().fill(Theme.cardElevated).Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                })
+                                .frame(width = 74.0, height = 74.0)
+                                .clipShape(RoundedRectangle(cornerRadius = 4.0, style = RoundedCornerStyle.continuous)).Compose(composectx)
+                            } else {
+                                Rectangle().fill(Theme.cardElevated)
+                                    .frame(width = 74.0, height = 74.0)
+                                    .clipShape(RoundedRectangle(cornerRadius = 4.0, style = RoundedCornerStyle.continuous)).Compose(composectx)
+                            }
+                        } else {
+                            Rectangle().fill(Theme.cardElevated)
+                                .frame(width = 74.0, height = 74.0)
+                                .clipShape(RoundedRectangle(cornerRadius = 4.0, style = RoundedCornerStyle.continuous)).Compose(composectx)
+                        }
+
+                        VStack(alignment = HorizontalAlignment.leading, spacing = 4.0) { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                Text(playlist.title)
+                                    .font(Font.system(size = 15.0, weight = Font.Weight.bold))
+                                    .foregroundColor(Color.white)
+                                    .lineLimit(2).Compose(composectx)
+
+                                if (!playlist.subtitle.isEmpty) {
+                                    Text(playlist.subtitle)
+                                        .font(Font.system(size = 11.0))
+                                        .foregroundColor(Theme.secondaryText)
+                                        .lineLimit(1).Compose(composectx)
+                                }
+
+                                Text(LocalizedStringKey(stringLiteral = "PLAYLIST"))
+                                    .font(Font.system(size = 9.0, design = Font.Design.monospaced))
+                                    .foregroundColor(Theme.tertiaryText).Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }.Compose(composectx)
+
+                        Spacer(minLength = 0.0).Compose(composectx)
+                        ComposeResult.ok
+                    }
+                }.Compose(composectx)
+
+                HStack(spacing = 7.0) { ->
+                    ComposeBuilder { composectx: ComposeContext ->
+                        compactButton("追加", prominent = true) { -> player.importYouTubePlaylist(playlist) }.Compose(composectx)
+                        ComposeResult.ok
+                    }
+                }
+                .padding(Edge.Set.top, 11.0).Compose(composectx)
+                ComposeResult.ok
+            }
+        }
+    }
+
+    private val youtubeVideoSection: View
+        get() {
             return VStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     HStack(alignment = VerticalAlignment.firstTextBaseline) { ->
@@ -394,9 +617,9 @@ internal class SearchView: View {
                     }
                 }.Compose(composectx)
 
-                val matchtarget_0 = player.downloadProgress[video.id]
-                if (matchtarget_0 != null) {
-                    val progress = matchtarget_0
+                val matchtarget_2 = player.downloadProgress[video.id]
+                if (matchtarget_2 != null) {
+                    val progress = matchtarget_2
                     ProgressView(value = progress)
                         .tint(Theme.accent)
                         .padding(Edge.Set.top, 10.0).Compose(composectx)
@@ -437,12 +660,12 @@ internal class SearchView: View {
         return Group { ->
             ComposeBuilder { composectx: ComposeContext ->
                 linvokeComposable l@{
-                    val matchtarget_1 = video.thumbnailURL
-                    if (matchtarget_1 != null) {
-                        val text = matchtarget_1
-                        val matchtarget_2 = (try { URL(string = text) } catch (_: NullReturnException) { null })
-                        if (matchtarget_2 != null) {
-                            val url = matchtarget_2
+                    val matchtarget_3 = video.thumbnailURL
+                    if (matchtarget_3 != null) {
+                        val text = matchtarget_3
+                        val matchtarget_4 = (try { URL(string = text) } catch (_: NullReturnException) { null })
+                        if (matchtarget_4 != null) {
+                            val url = matchtarget_4
                             return@l AsyncImage(url = url, scale = 1.0, content = { image ->
                                 ComposeBuilder { composectx: ComposeContext ->
                                     image.resizable().aspectRatio(contentMode = ContentMode.fill).Compose(composectx)
@@ -570,11 +793,12 @@ internal class SearchView: View {
             .padding(Edge.Set.vertical, 40.0)
         }
 
-    private constructor(player: PlayerModel, mode: Binding<SearchView.SearchMode>, query: String = "", savedIDs: Set<String> = setOf(), privatep: Nothing? = null) {
+    private constructor(player: PlayerModel, mode: Binding<SearchView.SearchMode>, query: String = "", savedIDs: Set<String> = setOf(), ytMode: SearchView.YouTubeSearchMode = SearchView.YouTubeSearchMode.normal, privatep: Nothing? = null) {
         this._player = skip.ui.Bindable(player)
         this._mode = mode
         this._query = skip.ui.State(query)
         this._savedIDs = skip.ui.State(savedIDs.sref())
+        this._ytMode = skip.ui.State(ytMode)
     }
 
     constructor(player: PlayerModel, mode: Binding<SearchView.SearchMode>): this(player = player, mode = mode, privatep = null) {
@@ -584,5 +808,7 @@ internal class SearchView: View {
     companion object {
 
         internal fun SearchMode(rawValue: String): SearchView.SearchMode? = SearchMode.init(rawValue = rawValue)
+
+        internal fun YouTubeSearchMode(rawValue: String): SearchView.YouTubeSearchMode? = YouTubeSearchMode.init(rawValue = rawValue)
     }
 }

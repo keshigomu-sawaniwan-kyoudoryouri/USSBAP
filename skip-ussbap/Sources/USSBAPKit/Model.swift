@@ -274,12 +274,6 @@ public struct YouTubeVideo: Identifiable, Equatable, Sendable {
     }
 }
 
-struct YouTubePlaylist: Sendable {
-    let id: String
-    let title: String
-    let videos: [YouTubeVideo]
-}
-
 public enum StreamQuality: String, CaseIterable, Identifiable, Sendable {
     case low
     case medium
@@ -338,6 +332,48 @@ public struct PlaylistImportRequest: Identifiable {
         self.sourceID = sourceID
         self.title = title
         self.videos = videos
+    }
+}
+
+// MARK: - Download management
+
+public struct DownloadInfo: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let artist: String
+    public let bytes: Double
+    public let isVideo: Bool
+
+    public init(id: String, title: String, artist: String, bytes: Double, isVideo: Bool) {
+        self.id = id
+        self.title = title
+        self.artist = artist
+        self.bytes = bytes
+        self.isVideo = isVideo
+    }
+
+    public var sizeText: String {
+        let mb = bytes / 1048576.0
+        if mb >= 1024.0 {
+            return String(format: "%.2f GB", mb / 1024.0)
+        }
+        return String(format: "%.1f MB", mb)
+    }
+}
+
+// MARK: - YouTube playlist (Presenting … search result)
+
+public struct YouTubePlaylist: Identifiable, Equatable {
+    public let id: String
+    public let title: String
+    public let subtitle: String
+    public let thumbnailURL: String?
+
+    public init(id: String, title: String, subtitle: String, thumbnailURL: String?) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.thumbnailURL = thumbnailURL
     }
 }
 

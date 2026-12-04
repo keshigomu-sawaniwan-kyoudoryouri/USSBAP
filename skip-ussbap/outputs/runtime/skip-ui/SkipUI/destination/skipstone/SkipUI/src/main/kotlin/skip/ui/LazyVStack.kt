@@ -5,6 +5,8 @@ import skip.lib.Array
 import skip.lib.Set
 
 // Copyright 2023–2026 Skip
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.FlingBehavior
@@ -81,19 +83,27 @@ class LazyVStack: View, Renderable, skip.lib.SwiftProjecting {
                     itemCollector.value.index(for_ = id)?.let { itemIndex ->
                         coroutineScope.launch { ->
                             if (anchor == UnitPoint.center) {
-                                // Jump near the target so its height can be
-                                // measured, then scroll it to the viewport center.
-                                listState.scrollToItem(itemIndex)
-                                val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == itemIndex }
-                                if (info != null) {
-                                    // scrollToItem places the target at the viewport
-                                    // start, so center it by scrolling UP half the
-                                    // viewport (clamped at the list edges).
-                                    val viewport = listState.layoutInfo.viewportSize.height
-                                    val delta = ((info.size - viewport) / 2f)
-                                    if (delta < 0f) {
+                                val viewport = listState.layoutInfo.viewportSize.height
+                                val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == itemIndex }
+                                if (visible != null) {
+                                    // Already on screen: animate straight to the
+                                    // centered offset. The old snap-to-top followed
+                                    // by a settle pass made every line change jump.
+                                    val delta = ((viewport - visible.size) / 2f) - visible.offset
+                                    if (Animation.isInWithAnimation) {
+                                        listState.animateScrollBy(delta, tween(durationMillis = 300, easing = FastOutSlowInEasing))
+                                    } else {
+                                        listState.scrollBy(delta)
+                                    }
+                                } else {
+                                    // Off-screen: land on the item, then settle to
+                                    // the center in a single short pass.
+                                    listState.scrollToItem(itemIndex)
+                                    val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == itemIndex }
+                                    if (info != null) {
+                                        val delta = ((viewport - info.size) / 2f) - info.offset
                                         if (Animation.isInWithAnimation) {
-                                            listState.animateScrollBy(delta)
+                                            listState.animateScrollBy(delta, tween(durationMillis = 300, easing = FastOutSlowInEasing))
                                         } else {
                                             listState.scrollBy(delta)
                                         }

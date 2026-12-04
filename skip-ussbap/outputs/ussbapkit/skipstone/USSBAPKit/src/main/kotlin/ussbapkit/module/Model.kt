@@ -521,18 +521,6 @@ class YouTubeVideo: Identifiable<String> {
     }
 }
 
-internal class YouTubePlaylist {
-    internal val id: String
-    internal val title: String
-    internal val videos: Array<YouTubeVideo>
-
-    constructor(id: String, title: String, videos: Array<YouTubeVideo>) {
-        this.id = id
-        this.title = title
-        this.videos = videos.sref()
-    }
-}
-
 @androidx.annotation.Keep
 enum class StreamQuality(override val rawValue: String, @Suppress("UNUSED_PARAMETER") unusedp: Nothing? = null): CaseIterable, Identifiable<String>, RawRepresentable<String> {
     low("low"),
@@ -617,6 +605,67 @@ class PlaylistImportRequest: Identifiable<UUID> {
         this.sourceID = sourceID
         this.title = title
         this.videos = videos.sref()
+    }
+
+    @androidx.annotation.Keep
+    companion object {
+    }
+}
+
+// MARK: - Download management
+
+class DownloadInfo: Identifiable<String> {
+    override val id: String
+    val title: String
+    val artist: String
+    val bytes: Double
+    val isVideo: Boolean
+
+    constructor(id: String, title: String, artist: String, bytes: Double, isVideo: Boolean) {
+        this.id = id
+        this.title = title
+        this.artist = artist
+        this.bytes = bytes
+        this.isVideo = isVideo
+    }
+
+    val sizeText: String
+        get() {
+            val mb = bytes / 1048576.0
+            if (mb >= 1024.0) {
+                return String(format = "%.2f GB", mb / 1024.0)
+            }
+            return String(format = "%.1f MB", mb)
+        }
+
+    override fun equals(other: Any?): Boolean {
+        if (other !is DownloadInfo) return false
+        return id == other.id && title == other.title && artist == other.artist && bytes == other.bytes && isVideo == other.isVideo
+    }
+
+    @androidx.annotation.Keep
+    companion object {
+    }
+}
+
+// MARK: - YouTube playlist (Presenting … search result)
+
+class YouTubePlaylist: Identifiable<String> {
+    override val id: String
+    val title: String
+    val subtitle: String
+    val thumbnailURL: String?
+
+    constructor(id: String, title: String, subtitle: String, thumbnailURL: String?) {
+        this.id = id
+        this.title = title
+        this.subtitle = subtitle
+        this.thumbnailURL = thumbnailURL
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (other !is YouTubePlaylist) return false
+        return id == other.id && title == other.title && subtitle == other.subtitle && thumbnailURL == other.thumbnailURL
     }
 
     @androidx.annotation.Keep
