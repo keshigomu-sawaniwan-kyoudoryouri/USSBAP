@@ -71,8 +71,8 @@ struct ForYouView: View {
                 Spacer(minLength: 0)
 
                 Button(action: { player.generateRecommendations(player.recommendMode) }) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 14, weight: .bold))
+                    Image(systemName: "arrow.clockwise.circle")
+                        .font(.system(size: 17, weight: .bold))
                         .foregroundColor(.white)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)

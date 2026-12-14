@@ -29,6 +29,29 @@ object RecommendationEngine {
     /** Max tracks per single artist inside one generated list (SMusic rule). */
     private const val MAX_PER_ARTIST = 3
 
+    /** Video ids returned by the previous run of each mode, so "reload" prefers unheard picks. */
+    private val lastIdsByMode = mutableMapOf<String, Set<String>>()
+
+    /**
+     * Final curation for a run: shuffle the pool, put tracks the user has not
+     * seen in the previous run of this mode first, dedupe, cap artist
+     * concentration, and remember the picks for the next reload.
+     */
+    private fun pickFresh(pool: List<RecTrack>, modeKey: String, count: Int): List<RecTrack> {
+        val exclude = lastIdsByMode[modeKey].orEmpty()
+        val fresh = pool.filter { it.videoId !in exclude }
+        val carryover = pool.filter { it.videoId in exclude }
+        val picked = precheck((fresh + carryover).distinctBy { it.videoId }.shuffled()).take(count)
+        lastIdsByMode[modeKey] = picked.map { it.videoId }.toSet()
+        return picked
+    }
+
+    /** Radio items with a random half kept, so repeated runs vary. */
+    private suspend fun radioSample(songVideoId: String): List<RecTrack> {
+        val items = radio(songVideoId)
+        return items.shuffled().take(maxOf(1, items.size / 2)).map(::toRecTrack)
+    }
+
     fun precheck(tracks: List<RecTrack>): List<RecTrack> {
         val seen = mutableSetOf<String>()
         val artistCount = mutableMapOf<String, Int>()
@@ -73,23 +96,28 @@ object RecommendationEngine {
         onProgress("再生履歴からシードを選んでいます…")
         val history = RecommendationSeeds.historySeeds(context, limit = 30)
         val library = RecommendationSeeds.librarySeeds(context, maxResolve = 8, onProgress = onProgress)
-        val candidateSeeds = (history + library).shuffled().take(5)
+        // Shuffle + wider sample so each reload expands different radios.
+        val candidateSeeds = (history + library).shuffled().take(8)
         if (candidateSeeds.isEmpty()) {
             // No usable local data: fall back to a generic song search.
             onProgress("履歴がないので人気曲から探しています…")
             val search = YouTube.search("trending hits", YouTube.SearchFilter.FILTER_SONG).getOrNull()
             val fallback = search?.items?.filterIsInstance<SongItem>()?.take(5)?.map(::toRecTrack).orEmpty()
-            return@withContext precheck(fallback).take(count)
+            return@withContext pickFresh(fallback, "myMix", count)
         }
 
         val pool = mutableListOf<RecTrack>()
         for (seed in candidateSeeds) {
-            if (pool.size >= count + 15) break
+            if (pool.size >= count + 30) break
             onProgress("「${seed.title}」のラジオを展開中…")
-            pool.addAll(radio(seed.videoId).map(::toRecTrack))
+            pool.addAll(radioSample(seed.videoId))
         }
-        val result = precheck(pool.shuffled()).take(count)
-        if (result.isEmpty()) candidateSeeds.map { RecTrack(it.videoId, it.title, it.artist, "", 0) }.take(count) else result
+        if (pool.isEmpty()) {
+            // Radios came back empty; use the seeds themselves.
+            val fallback = candidateSeeds.map { RecTrack(it.videoId, it.title, it.artist, "", 0) }
+            return@withContext pickFresh(fallback, "myMix", count)
+        }
+        pickFresh(pool, "myMix", count)
     }
 
     /** Song radio for one explicit seed (or a resolved history/local track). */
@@ -108,7 +136,7 @@ object RecommendationEngine {
         }
         onProgress("この曲のラジオを構築しています…")
         val items = radio(videoId).map(::toRecTrack)
-        precheck(items).take(count)
+        pickFresh(items, "songRadio", count)
     }
 
     /** Fresh discoveries: radios seeded from generic searches, history excluded. */
@@ -133,7 +161,7 @@ object RecommendationEngine {
                 if (song.id !in excluded) pool.add(toRecTrack(song))
             }
         }
-        precheck(pool).take(count)
+        pickFresh(pool, "neverHeard", count)
     }
 
     /** Curated picks for a genre tag, expanded with a radio for depth. */
@@ -151,7 +179,7 @@ object RecommendationEngine {
             onProgress("「$tag」のラジオを展開中…")
             pool.addAll(radio(seed.videoId).map(::toRecTrack))
         }
-        precheck(pool.shuffled()).take(count)
+        precheck(pool.shuffled()).let { all -> pickFresh(all, "tag:$tag", count) }
     }
 
     /**
@@ -181,10 +209,11 @@ object RecommendationEngine {
                 .flatMap { it.items }
                 .filterIsInstance<SongItem>()
                 .map(::toRecTrack)
-            val result = precheck(pool).take(count)
-            if (result.isNotEmpty()) result else {
+            if (pool.isEmpty()) {
                 onProgress("フィードから曲を抽出できず、端末履歴ベースに切り替えます…")
                 generateMyMix(context, count, onProgress)
+            } else {
+                pickFresh(pool, "personalized", count)
             }
         } catch (e: Exception) {
             onProgress("フィード取得に失敗(${e.message ?: "network"})、端末履歴ベースに切り替えます…")

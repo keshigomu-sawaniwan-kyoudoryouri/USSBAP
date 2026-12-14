@@ -102,8 +102,8 @@ internal class ForYouView: View, MutableStruct {
 
                             Button(action = { -> player.generateRecommendations(player.recommendMode) }) { ->
                                 ComposeBuilder { composectx: ComposeContext ->
-                                    Image(systemName = "arrow.clockwise")
-                                        .font(Font.system(size = 14.0, weight = Font.Weight.bold))
+                                    Image(systemName = "arrow.clockwise.circle")
+                                        .font(Font.system(size = 17.0, weight = Font.Weight.bold))
                                         .foregroundColor(Color.white)
                                         .padding(Edge.Set.horizontal, 12.0)
                                         .padding(Edge.Set.vertical, 7.0)
