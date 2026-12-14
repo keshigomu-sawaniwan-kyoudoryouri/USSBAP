@@ -38,47 +38,124 @@ internal class ForYouView: View, MutableStruct {
             didmutate()
         }
 
+    private var showModeDialog: Boolean
+        get() = _showModeDialog.wrappedValue
+        set(newValue) {
+            _showModeDialog.wrappedValue = newValue
+        }
+    private var _showModeDialog: skip.ui.State<Boolean>
+
     private val genreChips: Array<String>
+
+    /// Human label for the stored mode string ("myMix" / "tag:Pop" / ...).
+    private fun modeLabel(mode: String): String {
+        when (mode) {
+            "myMix" -> return "My Mix"
+            "songRadio" -> return "この曲のラジオ"
+            "neverHeard" -> return "まだ知らない曲"
+            "personalized" -> return "YTMusicからのおすすめ"
+            else -> {
+                if (mode.hasPrefix("tag:")) {
+                    return "タグ: ${mode.dropFirst(4)}"
+                }
+                return mode
+            }
+        }
+    }
 
     override fun body(): View {
         return ComposeBuilder { composectx: ComposeContext ->
-            LazyVStack(alignment = HorizontalAlignment.leading, spacing = 10.0) { ->
+            VStack(alignment = HorizontalAlignment.leading, spacing = 10.0) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    HStack { ->
+                    // Header: back button on the left (same pattern as the library
+                    // drill-down), reload on the right.
+                    HStack(spacing = 10.0) { ->
                         ComposeBuilder { composectx: ComposeContext ->
+                            Button(action = onClose) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    HStack(spacing = 5.0) { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Image(systemName = "chevron.left")
+                                                .font(Font.system(size = 14.0, weight = Font.Weight.bold)).Compose(composectx)
+                                            Text(LocalizedStringKey(stringLiteral = "検索"))
+                                                .font(Font.system(size = 13.0, weight = Font.Weight.semibold))
+                                                .lineLimit(1).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }
+                                    .foregroundColor(Color.white)
+                                    .padding(Edge.Set.horizontal, 12.0)
+                                    .padding(Edge.Set.vertical, 7.0)
+                                    .background(Capsule().fill(Theme.cardElevated))
+                                    .overlay(Capsule().stroke(Theme.stroke, lineWidth = 1.0)).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }
+                            .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+
                             Text(LocalizedStringKey(stringLiteral = "FOR YOU"))
                                 .font(Font.system(size = 12.0, weight = Font.Weight.bold, design = Font.Design.monospaced))
                                 .tracking(1.4)
                                 .foregroundColor(Theme.accent).Compose(composectx)
-                            Spacer().Compose(composectx)
-                            Button(action = onClose) { ->
+
+                            Spacer(minLength = 0.0).Compose(composectx)
+
+                            Button(action = { -> player.generateRecommendations(player.recommendMode) }) { ->
                                 ComposeBuilder { composectx: ComposeContext ->
-                                    Text(LocalizedStringKey(stringLiteral = "閉じる"))
-                                        .font(Font.system(size = 12.0, weight = Font.Weight.bold))
-                                        .foregroundColor(Theme.accent).Compose(composectx)
+                                    Image(systemName = "arrow.clockwise")
+                                        .font(Font.system(size = 14.0, weight = Font.Weight.bold))
+                                        .foregroundColor(Color.white)
+                                        .padding(Edge.Set.horizontal, 12.0)
+                                        .padding(Edge.Set.vertical, 7.0)
+                                        .background(Capsule().fill(Theme.cardElevated))
+                                        .overlay(Capsule().stroke(Theme.stroke, lineWidth = 1.0)).Compose(composectx)
                                     ComposeResult.ok
                                 }
-                            }.Compose(composectx)
+                            }
+                            .buttonStyle(PlainButtonStyle.plain)
+                            .disabled(player.isGeneratingRecommendations).Compose(composectx)
                             ComposeResult.ok
                         }
                     }
                     .padding(Edge.Set.top, 6.0).Compose(composectx)
 
-                    Text(LocalizedStringKey(stringLiteral = "再生履歴からラジオを展開しておすすめを生成します。"))
-                        .font(Font.system(size = 11.0))
-                        .foregroundColor(Theme.secondaryText).Compose(composectx)
-
-                    HStack(spacing = 7.0) { ->
+                    // Single entry point: the button opens an action-style dialog
+                    // with all four generation modes.
+                    Button(action = { -> showModeDialog = true }) { ->
                         ComposeBuilder { composectx: ComposeContext ->
-                            modePill("僕のミックス", mode = "myMix").Compose(composectx)
-                            modePill("この曲のラジオ", mode = "songRadio").Compose(composectx)
+                            ZStack { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Capsule().fill(if (player.isGeneratingRecommendations) Theme.cardElevated else Theme.accent).Compose(composectx)
+                                    HStack(spacing = 6.0) { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Text(if (player.isGeneratingRecommendations) "生成中…" else "生成モード: ${modeLabel(player.recommendMode)}")
+                                                .font(Font.system(size = 13.0, weight = Font.Weight.bold))
+                                                .foregroundColor(if (player.isGeneratingRecommendations) Color.white else Color.black).Compose(composectx)
+                                            if (!player.isGeneratingRecommendations) {
+                                                Image(systemName = "chevron.down")
+                                                    .font(Font.system(size = 11.0, weight = Font.Weight.bold))
+                                                    .foregroundColor(Color.black).Compose(composectx)
+                                            }
+                                            ComposeResult.ok
+                                        }
+                                    }.Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }
+                            .frame(height = 40.0)
+                            .frame(maxWidth = Double.infinity).Compose(composectx)
                             ComposeResult.ok
                         }
-                    }.Compose(composectx)
-                    HStack(spacing = 7.0) { ->
+                    }
+                    .buttonStyle(PlainButtonStyle.plain)
+                    .disabled(player.isGeneratingRecommendations)
+                    .confirmationDialog(LocalizedStringKey(stringLiteral = "生成モードを選択"), isPresented = Binding({ _showModeDialog.wrappedValue }, { it -> _showModeDialog.wrappedValue = it })) { ->
                         ComposeBuilder { composectx: ComposeContext ->
-                            modePill("新曲開拓", mode = "neverHeard").Compose(composectx)
-                            modePill("おすすめ(アカウント)", mode = "personalized").Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "My Mix")) { -> player.generateRecommendations("myMix") }.Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "この曲のラジオ")) { -> player.generateRecommendations("songRadio") }.Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "まだ知らない曲")) { -> player.generateRecommendations("neverHeard") }.Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "YTMusicからのおすすめ")) { -> player.generateRecommendations("personalized") }.Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "キャンセル"), role = ButtonRole.cancel) { ->  }.Compose(composectx)
                             ComposeResult.ok
                         }
                     }.Compose(composectx)
@@ -92,7 +169,7 @@ internal class ForYouView: View, MutableStruct {
                     if (!player.recommendUseAccount) {
                         VStack(alignment = HorizontalAlignment.leading, spacing = 5.0) { ->
                             ComposeBuilder { composectx: ComposeContext ->
-                                Text(LocalizedStringKey(stringLiteral = "YouTubeにログインすると、Googleのおすすめから生成できるようになります。"))
+                                Text(LocalizedStringKey(stringLiteral = "YouTubeにログインすると、「YTMusicからのおすすめ」でGoogleのフィードから生成できるようになります。"))
                                     .font(Font.system(size = 10.0))
                                     .foregroundColor(Theme.secondaryText)
                                     .fixedSize(horizontal = false, vertical = true).Compose(composectx)
@@ -151,7 +228,7 @@ internal class ForYouView: View, MutableStruct {
                             }
                         }.Compose(composectx)
                     } else if (!player.isGeneratingRecommendations && (player.recommendError == null)) {
-                        Text(LocalizedStringKey(stringLiteral = "モードを選んで生成を開始してください。"))
+                        Text(LocalizedStringKey(stringLiteral = "生成モードを選んでください。"))
                             .font(Font.system(size = 11.0))
                             .foregroundColor(Theme.tertiaryText)
                             .padding(Edge.Set.top, 6.0).Compose(composectx)
@@ -162,6 +239,15 @@ internal class ForYouView: View, MutableStruct {
             .padding(Edge.Set.horizontal, 14.0)
             .padding(Edge.Set.bottom, 10.0).Compose(composectx)
         }
+    }
+
+    @Composable
+    @Suppress("UNCHECKED_CAST")
+    override fun Evaluate(context: ComposeContext, options: Int): kotlin.collections.List<Renderable> {
+        val rememberedshowModeDialog by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showModeDialog) }
+        _showModeDialog = rememberedshowModeDialog
+
+        return super.Evaluate(context, options)
     }
 
     private val generationProgress: View
@@ -236,28 +322,6 @@ internal class ForYouView: View, MutableStruct {
                 }
             }
         }
-
-    private fun modePill(title: String, mode: String): View {
-        // ZStack composition: SkipUI's Compose backend does not render
-        // shapes attached via .background() on a Text; filled shapes inside
-        // a ZStack do (same workaround as HomeView.sourcePill).
-        return Button(action = { -> player.generateRecommendations(mode) }) { ->
-            ComposeBuilder { composectx: ComposeContext ->
-                ZStack { ->
-                    ComposeBuilder { composectx: ComposeContext ->
-                        Capsule().fill(if (player.recommendMode == mode) Theme.accent else Theme.cardElevated).Compose(composectx)
-                        Text(title)
-                            .font(Font.system(size = 13.0, weight = Font.Weight.bold))
-                            .foregroundColor(if (player.recommendMode == mode) Color.black else Color.white).Compose(composectx)
-                        ComposeResult.ok
-                    }
-                }
-                .frame(height = 38.0)
-                .frame(maxWidth = Double.infinity).Compose(composectx)
-                ComposeResult.ok
-            }
-        }
-    }
 
     private fun recommendCard(video: YouTubeVideo): View {
         return ShellCard(padding = 12.0) { ->
@@ -379,7 +443,7 @@ internal class ForYouView: View, MutableStruct {
         }
     }
 
-    constructor(player: PlayerModel, onClose: () -> Unit) {
+    private constructor(player: PlayerModel, onClose: () -> Unit, showModeDialog: Boolean = false, privatep: Nothing? = null) {
         this.genreChips = arrayOf(
             "J-Pop",
             "Pop",
@@ -396,12 +460,17 @@ internal class ForYouView: View, MutableStruct {
         )
         this._player = skip.ui.Bindable(player)
         this.onClose = onClose
+        this._showModeDialog = skip.ui.State(showModeDialog)
+    }
+
+    constructor(player: PlayerModel, onClose: () -> Unit): this(player = player, onClose = onClose, privatep = null) {
     }
 
     private constructor(copy: MutableStruct) {
         @Suppress("NAME_SHADOWING", "UNCHECKED_CAST") val copy = copy as ForYouView
         this._player = skip.ui.Bindable(copy.player)
         this.onClose = copy.onClose
+        this._showModeDialog = skip.ui.State(copy.showModeDialog)
         this.genreChips = copy.genreChips
     }
 

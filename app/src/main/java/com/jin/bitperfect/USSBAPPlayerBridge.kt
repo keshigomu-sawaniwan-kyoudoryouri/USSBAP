@@ -780,10 +780,11 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                     Unit
                 }
                 val pair = when (mode) {
-                    "personalized" -> "For You (YouTube)" to
+                    "personalized" -> "YTMusicからのおすすめ" to
                         RecommendationEngine.generatePersonalized(context, count, useAccount, progress)
                     "songRadio" -> "この曲のラジオ" to RecommendationEngine.generateSongRadio(context, null, count, progress)
-                    "neverHeard" -> "新曲開拓" to RecommendationEngine.generateNeverHeard(context, count, progress)
+                    "neverHeard" -> "まだ知らない曲" to RecommendationEngine.generateNeverHeard(context, count, progress)
+                    "myMix" -> "My Mix" to RecommendationEngine.generateMyMix(context, count, progress)
                     else -> {
                         val tag = mode.removePrefix("tag:").ifBlank { "J-Pop" }
                         "For You: $tag" to RecommendationEngine.generateFromTag(tag, count, progress)

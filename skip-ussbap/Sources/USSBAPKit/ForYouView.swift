@@ -13,38 +13,108 @@ struct ForYouView: View {
     @ObservedObject var player: PlayerModel
     var onClose: () -> Void
 
+    @State private var showModeDialog = false
+
     private let genreChips = [
         "J-Pop", "Pop", "Lofi", "Hip-Hop", "Rock", "Electronic",
         "Indie", "R&B", "Jazz", "Synthwave", "Metal", "Acoustic",
     ]
 
+    /// Human label for the stored mode string ("myMix" / "tag:Pop" / ...).
+    private func modeLabel(_ mode: String) -> String {
+        switch mode {
+        case "myMix": return "My Mix"
+        case "songRadio": return "この曲のラジオ"
+        case "neverHeard": return "まだ知らない曲"
+        case "personalized": return "YTMusicからのおすすめ"
+        default:
+            if mode.hasPrefix("tag:") {
+                return "タグ: \(mode.dropFirst(4))"
+            }
+            return mode
+        }
+    }
+
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 10) {
-            HStack {
+        // Plain VStack for the chrome (a dozen light elements). The result
+        // cards below stay in their own LazyVStack - nesting one lazy
+        // container inside another renders nothing on the Compose backend.
+        VStack(alignment: .leading, spacing: 10) {
+            // Header: back button on the left (same pattern as the library
+            // drill-down), reload on the right.
+            HStack(spacing: 10) {
+                Button(action: onClose) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 14, weight: .bold))
+                        Text("検索")
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(
+                        Capsule().fill(Theme.cardElevated)
+                    )
+                    .overlay(
+                        Capsule().stroke(Theme.stroke, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+
                 Text("FOR YOU")
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
                     .tracking(1.4)
                     .foregroundColor(Theme.accent)
-                Spacer()
-                Button(action: onClose) {
-                    Text("閉じる")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(Theme.accent)
+
+                Spacer(minLength: 0)
+
+                Button(action: { player.generateRecommendations(player.recommendMode) }) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(
+                            Capsule().fill(Theme.cardElevated)
+                        )
+                        .overlay(
+                            Capsule().stroke(Theme.stroke, lineWidth: 1)
+                        )
                 }
+                .buttonStyle(.plain)
+                .disabled(player.isGeneratingRecommendations)
             }
             .padding(.top, 6)
 
-            Text("再生履歴からラジオを展開しておすすめを生成します。")
-                .font(.system(size: 11))
-                .foregroundColor(Theme.secondaryText)
-
-            HStack(spacing: 7) {
-                modePill("僕のミックス", mode: "myMix")
-                modePill("この曲のラジオ", mode: "songRadio")
+            // Single entry point: the button opens an action-style dialog
+            // with all four generation modes.
+            Button(action: { showModeDialog = true }) {
+                ZStack {
+                    Capsule().fill(player.isGeneratingRecommendations ? Theme.cardElevated : Theme.accent)
+                    HStack(spacing: 6) {
+                        Text(player.isGeneratingRecommendations ? "生成中…" : "生成モード: \(modeLabel(player.recommendMode))")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(player.isGeneratingRecommendations ? Color.white : Color.black)
+                        if !player.isGeneratingRecommendations {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(Color.black)
+                        }
+                    }
+                }
+                .frame(height: 40)
+                .frame(maxWidth: .infinity)
             }
-            HStack(spacing: 7) {
-                modePill("新曲開拓", mode: "neverHeard")
-                modePill("おすすめ(アカウント)", mode: "personalized")
+            .buttonStyle(.plain)
+            .disabled(player.isGeneratingRecommendations)
+            .confirmationDialog("生成モードを選択", isPresented: $showModeDialog) {
+                Button("My Mix") { player.generateRecommendations("myMix") }
+                Button("この曲のラジオ") { player.generateRecommendations("songRadio") }
+                Button("まだ知らない曲") { player.generateRecommendations("neverHeard") }
+                Button("YTMusicからのおすすめ") { player.generateRecommendations("personalized") }
+                Button("キャンセル", role: .cancel) {}
             }
 
             if player.isGeneratingRecommendations {
@@ -55,7 +125,7 @@ struct ForYouView: View {
 
             if !player.recommendUseAccount {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("YouTubeにログインすると、Googleのおすすめから生成できるようになります。")
+                    Text("YouTubeにログインすると、「YTMusicからのおすすめ」でGoogleのフィードから生成できるようになります。")
                         .font(.system(size: 10))
                         .foregroundColor(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -98,7 +168,7 @@ struct ForYouView: View {
                 }
             } else if !player.isGeneratingRecommendations,
                       player.recommendError == nil {
-                Text("モードを選んで生成を開始してください。")
+                Text("生成モードを選んでください。")
                     .font(.system(size: 11))
                     .foregroundColor(Theme.tertiaryText)
                     .padding(.top, 6)
@@ -149,22 +219,6 @@ struct ForYouView: View {
                 }
             }
             .frame(height: 30)
-        }
-    }
-
-    private func modePill(_ title: String, mode: String) -> some View {
-        // ZStack composition: SkipUI's Compose backend does not render
-        // shapes attached via .background() on a Text; filled shapes inside
-        // a ZStack do (same workaround as HomeView.sourcePill).
-        Button(action: { player.generateRecommendations(mode) }) {
-            ZStack {
-                Capsule().fill(player.recommendMode == mode ? Theme.accent : Theme.cardElevated)
-                Text(title)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(player.recommendMode == mode ? Color.black : .white)
-            }
-            .frame(height: 38)
-            .frame(maxWidth: .infinity)
         }
     }
 

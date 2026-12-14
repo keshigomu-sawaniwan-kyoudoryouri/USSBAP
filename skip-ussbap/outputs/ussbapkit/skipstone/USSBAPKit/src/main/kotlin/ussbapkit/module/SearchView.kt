@@ -53,6 +53,12 @@ internal class SearchView: View {
             _showForYou.wrappedValue = newValue
         }
     private var _showForYou: skip.ui.State<Boolean>
+    private var showDestinationDialog: Boolean
+        get() = _showDestinationDialog.wrappedValue
+        set(newValue) {
+            _showDestinationDialog.wrappedValue = newValue
+        }
+    private var _showDestinationDialog: skip.ui.State<Boolean>
 
     @androidx.annotation.Keep
     internal enum class SearchMode(override val rawValue: String, @Suppress("UNUSED_PARAMETER") unusedp: Nothing? = null): CaseIterable, Identifiable<String>, RawRepresentable<String> {
@@ -153,6 +159,9 @@ internal class SearchView: View {
         val rememberedshowForYou by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showForYou) }
         _showForYou = rememberedshowForYou
 
+        val rememberedshowDestinationDialog by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showDestinationDialog) }
+        _showDestinationDialog = rememberedshowDestinationDialog
+
         return super.Evaluate(context, options)
     }
 
@@ -167,29 +176,53 @@ internal class SearchView: View {
                                 .font(Font.system(size = 11.0))
                                 .foregroundColor(Theme.secondaryText).Compose(composectx)
 
-                            HStack(spacing = 7.0) { ->
+                            // Single destination switcher: FOR YOU / ローカル / YouTube.
+                            Button(action = { -> showDestinationDialog = true }) { ->
                                 ComposeBuilder { composectx: ComposeContext ->
-                                    Button(action = { -> showForYou = true }) { ->
+                                    ZStack { ->
                                         ComposeBuilder { composectx: ComposeContext ->
-                                            ZStack { ->
+                                            Capsule().fill(Theme.cardElevated).Compose(composectx)
+                                            HStack(spacing = 6.0) { ->
                                                 ComposeBuilder { composectx: ComposeContext ->
-                                                    Capsule().fill(Theme.cardElevated).Compose(composectx)
-                                                    Text(LocalizedStringKey(stringLiteral = "FOR YOU — おすすめを生成"))
-                                                        .font(Font.system(size = 12.0, weight = Font.Weight.bold))
+                                                    Text({
+                                                        val str = LocalizedStringKey.StringInterpolation(literalCapacity = 0, interpolationCount = 0)
+                                                        str.appendLiteral("検索先: ")
+                                                        str.appendInterpolation(if (showForYou) "FOR YOU" else mode.rawValue)
+                                                        LocalizedStringKey(stringInterpolation = str)
+                                                    }())
+                                                        .font(Font.system(size = 13.0, weight = Font.Weight.bold))
+                                                        .foregroundColor(Color.white).Compose(composectx)
+                                                    Image(systemName = "chevron.down")
+                                                        .font(Font.system(size = 11.0, weight = Font.Weight.bold))
                                                         .foregroundColor(Color.white).Compose(composectx)
                                                     ComposeResult.ok
                                                 }
-                                            }
-                                            .frame(height = 36.0)
-                                            .frame(maxWidth = Double.infinity).Compose(composectx)
+                                            }.Compose(composectx)
                                             ComposeResult.ok
                                         }
+                                    }
+                                    .frame(height = 38.0)
+                                    .frame(maxWidth = Double.infinity).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }
+                            .buttonStyle(PlainButtonStyle.plain)
+                            .confirmationDialog(LocalizedStringKey(stringLiteral = "検索先を選択"), isPresented = Binding({ _showDestinationDialog.wrappedValue }, { it -> _showDestinationDialog.wrappedValue = it })) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Button(LocalizedStringKey(stringLiteral = "FOR YOU")) { -> showForYou = true }.Compose(composectx)
+                                    Button(LocalizedStringKey(stringLiteral = "ローカル")) { ->
+                                        mode = SearchView.SearchMode.local
+                                        showForYou = false
                                     }.Compose(composectx)
+                                    Button(LocalizedStringKey(stringLiteral = "YouTube")) { ->
+                                        mode = SearchView.SearchMode.youtube
+                                        showForYou = false
+                                    }.Compose(composectx)
+                                    Button(LocalizedStringKey(stringLiteral = "キャンセル"), role = ButtonRole.cancel) { ->  }.Compose(composectx)
                                     ComposeResult.ok
                                 }
                             }.Compose(composectx)
 
-                            modePicker.Compose(composectx)
                             if (mode == SearchView.SearchMode.youtube) {
                                 ytModePicker.Compose(composectx)
                             }
@@ -212,38 +245,6 @@ internal class SearchView: View {
         }
 
     // MARK: Mode
-
-    private val modePicker: View
-        get() {
-            return HStack(spacing = 8.0) { ->
-                ComposeBuilder { composectx: ComposeContext ->
-                    ForEach(SearchMode.allCases) { item ->
-                        ComposeBuilder { composectx: ComposeContext ->
-                            Button(action = { -> mode = item }, label = { ->
-                                ComposeBuilder { composectx: ComposeContext ->
-                                    ZStack { ->
-                                        ComposeBuilder { composectx: ComposeContext ->
-                                            Capsule().fill(if (mode == item) Theme.accent else Theme.cardElevated).Compose(composectx)
-                                            Text(item.rawValue)
-                                                .font(Font.system(size = 12.0, weight = Font.Weight.bold))
-                                                .foregroundColor(if (mode == item) Color.black.opacity(0.9) else Color.white)
-                                                .padding(Edge.Set.horizontal, 8.0).Compose(composectx)
-                                            ComposeResult.ok
-                                        }
-                                    }
-                                    .frame(height = 30.0)
-                                    .frame(maxWidth = Double.infinity).Compose(composectx)
-                                    ComposeResult.ok
-                                }
-                            })
-                            .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
-                            ComposeResult.ok
-                        }
-                    }.Compose(composectx)
-                    ComposeResult.ok
-                }
-            }
-        }
 
     // MARK: Search field
 
@@ -839,13 +840,14 @@ internal class SearchView: View {
             .padding(Edge.Set.vertical, 40.0)
         }
 
-    private constructor(player: PlayerModel, mode: Binding<SearchView.SearchMode>, query: String = "", savedIDs: Set<String> = setOf(), ytMode: SearchView.YouTubeSearchMode = SearchView.YouTubeSearchMode.normal, showForYou: Boolean = false, privatep: Nothing? = null) {
+    private constructor(player: PlayerModel, mode: Binding<SearchView.SearchMode>, query: String = "", savedIDs: Set<String> = setOf(), ytMode: SearchView.YouTubeSearchMode = SearchView.YouTubeSearchMode.normal, showForYou: Boolean = false, showDestinationDialog: Boolean = false, privatep: Nothing? = null) {
         this._player = skip.ui.Bindable(player)
         this._mode = mode
         this._query = skip.ui.State(query)
         this._savedIDs = skip.ui.State(savedIDs.sref())
         this._ytMode = skip.ui.State(ytMode)
         this._showForYou = skip.ui.State(showForYou)
+        this._showDestinationDialog = skip.ui.State(showDestinationDialog)
     }
 
     constructor(player: PlayerModel, mode: Binding<SearchView.SearchMode>): this(player = player, mode = mode, privatep = null) {

@@ -8,6 +8,7 @@ struct SearchView: View {
     @State private var savedIDs: Set<String> = []
     @State private var ytMode: YouTubeSearchMode = .normal
     @State private var showForYou = false
+    @State private var showDestinationDialog = false
 
     enum SearchMode: String, CaseIterable, Identifiable {
         case local = "ローカル"
@@ -63,20 +64,30 @@ struct SearchView: View {
                     .font(.system(size: 11))
                     .foregroundColor(Theme.secondaryText)
 
-                HStack(spacing: 7) {
-                    Button(action: { showForYou = true }) {
-                        ZStack {
-                            Capsule().fill(Theme.cardElevated)
-                            Text("FOR YOU — おすすめを生成")
-                                .font(.system(size: 12, weight: .bold))
+                // Single destination switcher: FOR YOU / ローカル / YouTube.
+                Button(action: { showDestinationDialog = true }) {
+                    ZStack {
+                        Capsule().fill(Theme.cardElevated)
+                        HStack(spacing: 6) {
+                            Text("検索先: \(showForYou ? "FOR YOU" : mode.rawValue)")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(.white)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 11, weight: .bold))
                                 .foregroundColor(.white)
                         }
-                        .frame(height: 36)
-                        .frame(maxWidth: .infinity)
                     }
+                    .frame(height: 38)
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.plain)
+                .confirmationDialog("検索先を選択", isPresented: $showDestinationDialog) {
+                    Button("FOR YOU") { showForYou = true }
+                    Button("ローカル") { mode = .local; showForYou = false }
+                    Button("YouTube") { mode = .youtube; showForYou = false }
+                    Button("キャンセル", role: .cancel) {}
                 }
 
-                modePicker
                 if mode == .youtube {
                     ytModePicker
                 }
@@ -95,27 +106,6 @@ struct SearchView: View {
     }
 
     // MARK: Mode
-
-    private var modePicker: some View {
-        HStack(spacing: 8) {
-            ForEach(SearchMode.allCases) { item in
-                Button {
-                    mode = item
-                } label: {
-                    ZStack {
-                        Capsule().fill(mode == item ? Theme.accent : Theme.cardElevated)
-                        Text(item.rawValue)
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(mode == item ? Color.black.opacity(0.9) : Color.white)
-                            .padding(.horizontal, 8)
-                    }
-                    .frame(height: 30)
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
 
     // MARK: Search field
 
