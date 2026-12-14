@@ -8,5 +8,9 @@ the licenses/ directory.
 USSBAP itself is licensed under the GNU General Public License, version 3.
 See LICENSE and THIRD_PARTY_NOTICES.md for details.
 
+The `innertube` Gradle module and the recommendation engine logic are
+ported from SMusic (https://github.com/devxrohan/SMusic), GPL-3.0,
+Copyright (C) devxrohan and SMusic contributors.
+
 Source code:
 https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP

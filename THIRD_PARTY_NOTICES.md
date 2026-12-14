@@ -30,6 +30,21 @@ terms must be documented in the repository as well.
 
 ## Third-party software
 
+### 0. SMusic (innertube module + recommendation engine)
+
+- License: GPL-3.0
+- Copyright (C) devxrohan and SMusic contributors
+- Source: https://github.com/devxrohan/SMusic
+- Full text: `GPL-3.0.txt`
+- The `:innertube` module is ported from SMusic's `innertube` module
+  (package renamed to `com.jin.bitperfect.innertube`; the stream-related
+  `proxy` / NewPipe helper code is not used and was removed). The
+  recommendation engine (`app/src/main/java/com/jin/bitperfect/recommend/`)
+  ports the generator logic (`precheck` / radio expansion patterns) from
+  SMusic's `GeneratorRepository`. Both carry a "Ported from SMusic" header
+  comment. The transpiled SwiftUI application module is a derivative work
+  of USSBAP itself and remains GPL-3.0.
+
 ### 1. NewPipe Extractor 0.26.4
 
 - License: GPL-3.0-or-later
@@ -192,6 +207,17 @@ Apache-2.0 and are covered by `Apache-2.0.txt`:
 - `com.google.errorprone:error_prone_annotations`
 - `org.jetbrains:annotations`
 - `org.jetbrains.kotlinx:kotlinx-coroutines-*`
+
+### 20. Innertube module dependencies (Ktor, kotlinx-serialization, Brotli)
+
+- **Ktor 3.0.3** (`ktor-client-core`, `ktor-client-okhttp`,
+  `ktor-client-content-negotiation`, `ktor-client-encoding`,
+  `ktor-serialization-kotlinx-json`) — Apache-2.0 — Copyright (C) JetBrains
+  s.r.o.  https://github.com/kotlin/ktor — full text: `Apache-2.0.txt`
+- **kotlinx-serialization-json 1.8.0** — Apache-2.0 — Copyright (C)
+  JetBrains s.r.o. — full text: `Apache-2.0.txt`
+- **org.brotli:dec 0.1.2** — MIT License — Copyright (C) the Brotli
+  authors  https://github.com/google/brotli — full text: `MIT.txt`
 
 ## External services (not bundled software)
 
