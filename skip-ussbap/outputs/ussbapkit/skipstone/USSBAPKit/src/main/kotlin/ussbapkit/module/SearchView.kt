@@ -47,6 +47,12 @@ internal class SearchView: View {
             _ytMode.wrappedValue = newValue
         }
     private var _ytMode: skip.ui.State<SearchView.YouTubeSearchMode>
+    private var showForYou: Boolean
+        get() = _showForYou.wrappedValue
+        set(newValue) {
+            _showForYou.wrappedValue = newValue
+        }
+    private var _showForYou: skip.ui.State<Boolean>
 
     @androidx.annotation.Keep
     internal enum class SearchMode(override val rawValue: String, @Suppress("UNUSED_PARAMETER") unusedp: Nothing? = null): CaseIterable, Identifiable<String>, RawRepresentable<String> {
@@ -118,7 +124,41 @@ internal class SearchView: View {
 
     override fun body(): View {
         return ComposeBuilder { composectx: ComposeContext ->
-            ScrollView(showsIndicators = false) { ->
+            if (showForYou) {
+                ScrollView(showsIndicators = false) { ->
+                    ComposeBuilder { composectx: ComposeContext ->
+                        ForYouView(player = player, onClose = { -> showForYou = false }).Compose(composectx)
+                        ComposeResult.ok
+                    }
+                }.Compose(composectx)
+            } else {
+                searchContent.Compose(composectx)
+            }
+            ComposeResult.ok
+        }
+    }
+
+    @Composable
+    @Suppress("UNCHECKED_CAST")
+    override fun Evaluate(context: ComposeContext, options: Int): kotlin.collections.List<Renderable> {
+        val rememberedquery by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<String>, Any>) { mutableStateOf(_query) }
+        _query = rememberedquery
+
+        val rememberedsavedIDs by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Set<String>>, Any>) { mutableStateOf(_savedIDs) }
+        _savedIDs = rememberedsavedIDs
+
+        val rememberedytMode by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<SearchView.YouTubeSearchMode>, Any>) { mutableStateOf(_ytMode) }
+        _ytMode = rememberedytMode
+
+        val rememberedshowForYou by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showForYou) }
+        _showForYou = rememberedshowForYou
+
+        return super.Evaluate(context, options)
+    }
+
+    private val searchContent: View
+        get() {
+            return ScrollView(showsIndicators = false) { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     VStack(alignment = HorizontalAlignment.leading, spacing = 14.0) { ->
                         ComposeBuilder { composectx: ComposeContext ->
@@ -126,6 +166,28 @@ internal class SearchView: View {
                             Text(if (mode == SearchView.SearchMode.local) "ローカル音源から曲名・アーティスト名で検索" else "YouTube を検索し、そのままストリーミング再生できます。保存は各曲のダウンロードから")
                                 .font(Font.system(size = 11.0))
                                 .foregroundColor(Theme.secondaryText).Compose(composectx)
+
+                            HStack(spacing = 7.0) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Button(action = { -> showForYou = true }) { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            ZStack { ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    Capsule().fill(Theme.cardElevated).Compose(composectx)
+                                                    Text(LocalizedStringKey(stringLiteral = "FOR YOU — おすすめを生成"))
+                                                        .font(Font.system(size = 12.0, weight = Font.Weight.bold))
+                                                        .foregroundColor(Color.white).Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
+                                            }
+                                            .frame(height = 36.0)
+                                            .frame(maxWidth = Double.infinity).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }.Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
 
                             modePicker.Compose(composectx)
                             if (mode == SearchView.SearchMode.youtube) {
@@ -146,24 +208,8 @@ internal class SearchView: View {
                     .padding(Edge.Set.bottom, 18.0).Compose(composectx)
                     ComposeResult.ok
                 }
-            }.Compose(composectx)
+            }
         }
-    }
-
-    @Composable
-    @Suppress("UNCHECKED_CAST")
-    override fun Evaluate(context: ComposeContext, options: Int): kotlin.collections.List<Renderable> {
-        val rememberedquery by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<String>, Any>) { mutableStateOf(_query) }
-        _query = rememberedquery
-
-        val rememberedsavedIDs by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Set<String>>, Any>) { mutableStateOf(_savedIDs) }
-        _savedIDs = rememberedsavedIDs
-
-        val rememberedytMode by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<SearchView.YouTubeSearchMode>, Any>) { mutableStateOf(_ytMode) }
-        _ytMode = rememberedytMode
-
-        return super.Evaluate(context, options)
-    }
 
     // MARK: Mode
 
@@ -793,12 +839,13 @@ internal class SearchView: View {
             .padding(Edge.Set.vertical, 40.0)
         }
 
-    private constructor(player: PlayerModel, mode: Binding<SearchView.SearchMode>, query: String = "", savedIDs: Set<String> = setOf(), ytMode: SearchView.YouTubeSearchMode = SearchView.YouTubeSearchMode.normal, privatep: Nothing? = null) {
+    private constructor(player: PlayerModel, mode: Binding<SearchView.SearchMode>, query: String = "", savedIDs: Set<String> = setOf(), ytMode: SearchView.YouTubeSearchMode = SearchView.YouTubeSearchMode.normal, showForYou: Boolean = false, privatep: Nothing? = null) {
         this._player = skip.ui.Bindable(player)
         this._mode = mode
         this._query = skip.ui.State(query)
         this._savedIDs = skip.ui.State(savedIDs.sref())
         this._ytMode = skip.ui.State(ytMode)
+        this._showForYou = skip.ui.State(showForYou)
     }
 
     constructor(player: PlayerModel, mode: Binding<SearchView.SearchMode>): this(player = player, mode = mode, privatep = null) {

@@ -35,12 +35,15 @@ struct SettingsView: View {
                     showDownloadManager = true
                 }
 
+                NeonRowButton(title: "YouTubeにログイン", detail: player.recommendUseAccount ? "ログイン済み" : "未ログイン") {
+                    player.requestYouTubeLogin()
+                }
+
+                // Bound straight to the model's @Published flag so the
+                // switch flips immediately on tap (no reopen needed).
                 Toggle(isOn: Binding(
-                    get: { UserDefaults.standard.bool(forKey: "recommend_use_account") },
-                    set: {
-                        UserDefaults.standard.set($0, forKey: "recommend_use_account")
-                        player.setRecommendationUseAccount($0)
-                    }
+                    get: { player.recommendUseAccount },
+                    set: { player.setRecommendationUseAccount($0) }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("おすすめにYouTubeアカウントを使用")

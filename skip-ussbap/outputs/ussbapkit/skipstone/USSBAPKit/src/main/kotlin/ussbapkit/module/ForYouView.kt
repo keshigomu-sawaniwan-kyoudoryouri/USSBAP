@@ -17,8 +17,12 @@ import skip.model.*
 /// "For You" recommendation screen (2-layer):
 /// layer 1 builds radio mixes from the local listening history,
 /// layer 2 (opt-in) reads the personalized YouTube Music home feed.
-/// Generated lists are saved into the normal playlist store, so the tracks
-/// then behave like any other imported YouTube track.
+/// Results stay in memory only; saving into the playlist store is an
+/// explicit user action.
+///
+/// Performance notes:
+/// - results render inside a LazyVStack so off-screen cards are never built
+/// - the view is shown inline in the Search tab (no sheet/modal stack)
 @Suppress("MUST_BE_INITIALIZED")
 internal class ForYouView: View, MutableStruct {
     internal var player: PlayerModel
@@ -38,150 +42,200 @@ internal class ForYouView: View, MutableStruct {
 
     override fun body(): View {
         return ComposeBuilder { composectx: ComposeContext ->
-            ScrollView(showsIndicators = false) { ->
+            LazyVStack(alignment = HorizontalAlignment.leading, spacing = 10.0) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    VStack(alignment = HorizontalAlignment.leading, spacing = 10.0) { ->
+                    HStack { ->
                         ComposeBuilder { composectx: ComposeContext ->
-                            DeckSectionTitle(text = "FOR YOU")
-                                .padding(Edge.Set.top, 6.0).Compose(composectx)
-
-                            HStack { ->
+                            Text(LocalizedStringKey(stringLiteral = "FOR YOU"))
+                                .font(Font.system(size = 12.0, weight = Font.Weight.bold, design = Font.Design.monospaced))
+                                .tracking(1.4)
+                                .foregroundColor(Theme.accent).Compose(composectx)
+                            Spacer().Compose(composectx)
+                            Button(action = onClose) { ->
                                 ComposeBuilder { composectx: ComposeContext ->
-                                    Text(LocalizedStringKey(stringLiteral = "再生履歴からラジオを展開しておすすめを生成します。"))
-                                        .font(Font.system(size = 11.0))
-                                        .foregroundColor(Theme.secondaryText).Compose(composectx)
-                                    Spacer().Compose(composectx)
-                                    Button(action = onClose) { ->
-                                        ComposeBuilder { composectx: ComposeContext ->
-                                            Text(LocalizedStringKey(stringLiteral = "閉じる"))
-                                                .font(Font.system(size = 12.0, weight = Font.Weight.bold))
-                                                .foregroundColor(Theme.accent).Compose(composectx)
-                                            ComposeResult.ok
-                                        }
-                                    }.Compose(composectx)
+                                    Text(LocalizedStringKey(stringLiteral = "閉じる"))
+                                        .font(Font.system(size = 12.0, weight = Font.Weight.bold))
+                                        .foregroundColor(Theme.accent).Compose(composectx)
                                     ComposeResult.ok
                                 }
                             }.Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .padding(Edge.Set.top, 6.0).Compose(composectx)
 
-                            HStack(spacing = 7.0) { ->
-                                ComposeBuilder { composectx: ComposeContext ->
-                                    modePill("僕のミックス", mode = "myMix").Compose(composectx)
-                                    modePill("この曲のラジオ", mode = "songRadio").Compose(composectx)
-                                    ComposeResult.ok
-                                }
-                            }.Compose(composectx)
-                            HStack(spacing = 7.0) { ->
-                                ComposeBuilder { composectx: ComposeContext ->
-                                    modePill("新曲開拓", mode = "neverHeard").Compose(composectx)
-                                    modePill("おすすめ(アカウント)", mode = "personalized").Compose(composectx)
-                                    ComposeResult.ok
-                                }
-                            }.Compose(composectx)
+                    Text(LocalizedStringKey(stringLiteral = "再生履歴からラジオを展開しておすすめを生成します。"))
+                        .font(Font.system(size = 11.0))
+                        .foregroundColor(Theme.secondaryText).Compose(composectx)
 
-                            if (player.isGeneratingRecommendations) {
-                                ShellCard(padding = 12.0) { ->
+                    HStack(spacing = 7.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            modePill("僕のミックス", mode = "myMix").Compose(composectx)
+                            modePill("この曲のラジオ", mode = "songRadio").Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+                    HStack(spacing = 7.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            modePill("新曲開拓", mode = "neverHeard").Compose(composectx)
+                            modePill("おすすめ(アカウント)", mode = "personalized").Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+
+                    if (player.isGeneratingRecommendations) {
+                        generationProgress.Compose(composectx)
+                    } else {
+                        tagChipRow.Compose(composectx)
+                    }
+
+                    if (!player.recommendUseAccount) {
+                        VStack(alignment = HorizontalAlignment.leading, spacing = 5.0) { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                Text(LocalizedStringKey(stringLiteral = "YouTubeにログインすると、Googleのおすすめから生成できるようになります。"))
+                                    .font(Font.system(size = 10.0))
+                                    .foregroundColor(Theme.secondaryText)
+                                    .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+                                Button(action = { -> player.requestYouTubeLogin() }) { ->
                                     ComposeBuilder { composectx: ComposeContext ->
-                                        HStack(spacing = 8.0) { ->
-                                            ComposeBuilder { composectx: ComposeContext ->
-                                                ProgressView()
-                                                    .tint(Theme.accent).Compose(composectx)
-                                                Text(player.recommendProgress ?: "生成中…")
-                                                    .font(Font.system(size = 11.0))
-                                                    .foregroundColor(Theme.secondaryText)
-                                                    .fixedSize(horizontal = false, vertical = true).Compose(composectx)
-                                                Spacer().Compose(composectx)
-                                                Button(action = { -> player.cancelRecommendation() }) { ->
-                                                    ComposeBuilder { composectx: ComposeContext ->
-                                                        Text(LocalizedStringKey(stringLiteral = "中断"))
-                                                            .font(Font.system(size = 11.0, weight = Font.Weight.bold))
-                                                            .foregroundColor(Theme.alert).Compose(composectx)
-                                                        ComposeResult.ok
-                                                    }
-                                                }.Compose(composectx)
-                                                ComposeResult.ok
-                                            }
-                                        }.Compose(composectx)
+                                        Text(LocalizedStringKey(stringLiteral = "YouTubeにログイン"))
+                                            .font(Font.system(size = 11.0, weight = Font.Weight.bold))
+                                            .foregroundColor(Theme.accent).Compose(composectx)
                                         ComposeResult.ok
                                     }
                                 }.Compose(composectx)
-                            } else {
-                                HStack(spacing = 7.0) { ->
-                                    ComposeBuilder { composectx: ComposeContext ->
-                                        Text(LocalizedStringKey(stringLiteral = "タグ:"))
-                                            .font(Font.system(size = 11.0))
-                                            .foregroundColor(Theme.tertiaryText).Compose(composectx)
-                                        ScrollView(Axis.Set.horizontal, showsIndicators = false) { ->
-                                            ComposeBuilder { composectx: ComposeContext ->
-                                                HStack(spacing = 6.0) { ->
-                                                    ComposeBuilder { composectx: ComposeContext ->
-                                                        ForEach(genreChips, id = { it }) { chip ->
-                                                            ComposeBuilder { composectx: ComposeContext ->
-                                                                Button(action = { -> player.generateRecommendations("tag:${chip}") }) { ->
-                                                                    ComposeBuilder { composectx: ComposeContext ->
-                                                                        Text(chip)
-                                                                            .font(Font.system(size = 11.0, weight = Font.Weight.semibold))
-                                                                            .foregroundColor(Color.white)
-                                                                            .padding(Edge.Set.horizontal, 9.0)
-                                                                            .padding(Edge.Set.vertical, 5.0)
-                                                                            .background(Capsule().fill(if (player.recommendMode == "tag:${chip}") Theme.accent else Theme.cardElevated)).Compose(composectx)
-                                                                        ComposeResult.ok
-                                                                    }
-                                                                }.Compose(composectx)
-                                                                ComposeResult.ok
-                                                            }
-                                                        }.Compose(composectx)
-                                                        ComposeResult.ok
-                                                    }
-                                                }.Compose(composectx)
-                                                ComposeResult.ok
-                                            }
-                                        }.Compose(composectx)
-                                        ComposeResult.ok
-                                    }
-                                }
-                                .padding(Edge.Set.vertical, 2.0).Compose(composectx)
+                                ComposeResult.ok
                             }
+                        }
+                        .padding(Edge.Set.top, 2.0).Compose(composectx)
+                    }
 
-                            player.recommendError?.let { error ->
-                                Text(error)
-                                    .font(Font.system(size = 11.0))
-                                    .foregroundColor(Theme.alert)
-                                    .fixedSize(horizontal = false, vertical = true).Compose(composectx)
-                            }
+                    player.recommendError?.let { error ->
+                        Text(error)
+                            .font(Font.system(size = 11.0))
+                            .foregroundColor(Theme.alert)
+                            .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+                    }
 
-                            if (!player.recommendResults.isEmpty) {
+                    if (!player.recommendResults.isEmpty) {
+                        HStack { ->
+                            ComposeBuilder { composectx: ComposeContext ->
                                 Text({
                                     val str = LocalizedStringKey.StringInterpolation(literalCapacity = 0, interpolationCount = 0)
                                     str.appendInterpolation(player.recommendResults.count)
-                                    str.appendLiteral(" 曲 — プレイリストに保存済み")
+                                    str.appendLiteral(" 曲")
                                     LocalizedStringKey(stringInterpolation = str)
                                 }())
                                     .font(Font.system(size = 10.0, design = Font.Design.monospaced))
-                                    .foregroundColor(Theme.tertiaryText)
-                                    .padding(Edge.Set.top, 2.0).Compose(composectx)
+                                    .foregroundColor(Theme.tertiaryText).Compose(composectx)
+                                Spacer().Compose(composectx)
+                                compactButton("プレイリストに保存", prominent = true) { -> player.saveRecommendationPlaylist() }
+                                    .frame(maxWidth = 160.0).Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }
+                        .padding(Edge.Set.top, 4.0).Compose(composectx)
 
+                        // LazyVStack: only visible cards are composed. A plain
+                        // VStack here composed all 40 cards at once and made the
+                        // screen unusably heavy.
+                        LazyVStack(alignment = HorizontalAlignment.leading, spacing = 8.0) { ->
+                            ComposeBuilder { composectx: ComposeContext ->
                                 ForEach(player.recommendResults) { video ->
                                     ComposeBuilder { composectx: ComposeContext ->
                                         recommendCard(video).Compose(composectx)
                                         ComposeResult.ok
                                     }
                                 }.Compose(composectx)
-                            } else if (!player.isGeneratingRecommendations && (player.recommendError == null)) {
-                                Text(LocalizedStringKey(stringLiteral = "モードを選んで生成を開始してください。"))
-                                    .font(Font.system(size = 11.0))
-                                    .foregroundColor(Theme.tertiaryText)
-                                    .padding(Edge.Set.top, 6.0).Compose(composectx)
+                                ComposeResult.ok
                             }
+                        }.Compose(composectx)
+                    } else if (!player.isGeneratingRecommendations && (player.recommendError == null)) {
+                        Text(LocalizedStringKey(stringLiteral = "モードを選んで生成を開始してください。"))
+                            .font(Font.system(size = 11.0))
+                            .foregroundColor(Theme.tertiaryText)
+                            .padding(Edge.Set.top, 6.0).Compose(composectx)
+                    }
+                    ComposeResult.ok
+                }
+            }
+            .padding(Edge.Set.horizontal, 14.0)
+            .padding(Edge.Set.bottom, 10.0).Compose(composectx)
+        }
+    }
+
+    private val generationProgress: View
+        get() {
+            return ShellCard(padding = 12.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    HStack(spacing = 8.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            ProgressView()
+                                .tint(Theme.accent).Compose(composectx)
+                            Text(player.recommendProgress ?: "生成中…")
+                                .font(Font.system(size = 11.0))
+                                .foregroundColor(Theme.secondaryText)
+                                .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+                            Spacer().Compose(composectx)
+                            Button(action = { -> player.cancelRecommendation() }) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Text(LocalizedStringKey(stringLiteral = "中断"))
+                                        .font(Font.system(size = 11.0, weight = Font.Weight.bold))
+                                        .foregroundColor(Theme.alert).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+        }
+
+    private val tagChipRow: View
+        get() {
+            return HStack(spacing = 7.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    Text(LocalizedStringKey(stringLiteral = "タグ:"))
+                        .font(Font.system(size = 11.0))
+                        .foregroundColor(Theme.tertiaryText).Compose(composectx)
+                    ScrollView(Axis.Set.horizontal, showsIndicators = false) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            HStack(spacing = 6.0) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    ForEach(genreChips, id = { it }) { chip ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Button(action = { -> player.generateRecommendations("tag:${chip}") }) { ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    ZStack { ->
+                                                        ComposeBuilder { composectx: ComposeContext ->
+                                                            Capsule().fill(if (player.recommendMode == "tag:${chip}") Theme.accent else Theme.cardElevated).Compose(composectx)
+                                                            Text(chip)
+                                                                .font(Font.system(size = 11.0, weight = Font.Weight.semibold))
+                                                                .foregroundColor(if (player.recommendMode == "tag:${chip}") Color.black else Color.white).Compose(composectx)
+                                                            ComposeResult.ok
+                                                        }
+                                                    }
+                                                    .frame(height = 26.0).Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
+                                            }
+                                            .padding(Edge.Set.horizontal, 2.0).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }.Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
                             ComposeResult.ok
                         }
                     }
-                    .padding(Edge.Set.horizontal, 14.0)
-                    .padding(Edge.Set.bottom, 10.0).Compose(composectx)
+                    .frame(height = 30.0).Compose(composectx)
                     ComposeResult.ok
                 }
-            }.Compose(composectx)
+            }
         }
-    }
 
     private fun modePill(title: String, mode: String): View {
         // ZStack composition: SkipUI's Compose backend does not render

@@ -7,6 +7,7 @@ struct SearchView: View {
     @State private var query = ""
     @State private var savedIDs: Set<String> = []
     @State private var ytMode: YouTubeSearchMode = .normal
+    @State private var showForYou = false
 
     enum SearchMode: String, CaseIterable, Identifiable {
         case local = "ローカル"
@@ -43,6 +44,16 @@ struct SearchView: View {
     }
 
     var body: some View {
+        if showForYou {
+            ScrollView(showsIndicators: false) {
+                ForYouView(player: player, onClose: { showForYou = false })
+            }
+        } else {
+            searchContent
+        }
+    }
+
+    private var searchContent: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 DeckSectionTitle(text: "SEARCH")
@@ -51,6 +62,19 @@ struct SearchView: View {
                      : "YouTube を検索し、そのままストリーミング再生できます。保存は各曲のダウンロードから")
                     .font(.system(size: 11))
                     .foregroundColor(Theme.secondaryText)
+
+                HStack(spacing: 7) {
+                    Button(action: { showForYou = true }) {
+                        ZStack {
+                            Capsule().fill(Theme.cardElevated)
+                            Text("FOR YOU — おすすめを生成")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.white)
+                        }
+                        .frame(height: 36)
+                        .frame(maxWidth: .infinity)
+                    }
+                }
 
                 modePicker
                 if mode == .youtube {

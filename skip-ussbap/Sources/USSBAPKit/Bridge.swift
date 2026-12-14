@@ -88,10 +88,16 @@ open class PlayerBridge {
     open func generateRecommendations(_ mode: String) {
     }
 
+    open func saveRecommendationPlaylist() {
+    }
+
     open func cancelRecommendation() {
     }
 
     open func setRecommendationUseAccount(_ enabled: Bool) {
+    }
+
+    open func requestYouTubeLogin() {
     }
 
     open func downloadYouTube(_ video: YouTubeVideo, autoplay: Bool, playlistID: String?) {

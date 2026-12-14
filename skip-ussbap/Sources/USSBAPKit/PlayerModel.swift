@@ -29,6 +29,8 @@ public final class PlayerModel: ObservableObject {
     @Published private(set) var recommendError: String?
     @Published private(set) var recommendProgress: String?
     @Published private(set) var recommendMode: String = "myMix"
+    /// Whether personalized requests may use the logged-in cookie (persisted host-side).
+    @Published private(set) var recommendUseAccount = false
 
     @Published private(set) var downloadList: [DownloadInfo] = []
 
@@ -321,7 +323,18 @@ public final class PlayerModel: ObservableObject {
 
     /// Opt-in for sending the login cookie with personalized feed requests.
     func setRecommendationUseAccount(_ enabled: Bool) {
+        recommendUseAccount = enabled
         sharedPlayerBridge?.setRecommendationUseAccount(enabled)
+    }
+
+    /// Save the last generated For You list into the playlist store.
+    func saveRecommendationPlaylist() {
+        sharedPlayerBridge?.saveRecommendationPlaylist()
+    }
+
+    /// Open the YouTube cookie login screen.
+    func requestYouTubeLogin() {
+        sharedPlayerBridge?.requestYouTubeLogin()
     }
 
     /// Re-fetch an imported YouTube playlist and append new tracks.
@@ -477,6 +490,10 @@ public final class PlayerModel: ObservableObject {
         isGeneratingRecommendations = false
         recommendError = error
         recommendProgress = nil
+    }
+
+    public func didLoadRecommendationUseAccount(_ enabled: Bool) {
+        recommendUseAccount = enabled
     }
 
     public func didUpdateDownloadProgress(videoID: String, value: Double?, error: String?) {

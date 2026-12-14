@@ -69,9 +69,13 @@ open class PlayerBridge {
 
     open fun generateRecommendations(mode: String) = Unit
 
+    open fun saveRecommendationPlaylist() = Unit
+
     open fun cancelRecommendation() = Unit
 
     open fun setRecommendationUseAccount(enabled: Boolean) = Unit
+
+    open fun requestYouTubeLogin() = Unit
 
     open fun downloadYouTube(video: YouTubeVideo, autoplay: Boolean, playlistID: String?) = Unit
 

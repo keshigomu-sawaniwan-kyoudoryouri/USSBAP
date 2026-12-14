@@ -782,43 +782,22 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                 val pair = when (mode) {
                     "personalized" -> "For You (YouTube)" to
                         RecommendationEngine.generatePersonalized(context, count, useAccount, progress)
-                    "songRadio" -> null to RecommendationEngine.generateSongRadio(context, null, count, progress)
+                    "songRadio" -> "この曲のラジオ" to RecommendationEngine.generateSongRadio(context, null, count, progress)
                     "neverHeard" -> "新曲開拓" to RecommendationEngine.generateNeverHeard(context, count, progress)
                     else -> {
                         val tag = mode.removePrefix("tag:").ifBlank { "J-Pop" }
                         "For You: $tag" to RecommendationEngine.generateFromTag(tag, count, progress)
                     }
                 }
-                val name = pair.first ?: "この曲のラジオ"
                 val tracks = pair.second
                 if (tracks.isEmpty()) {
+                    lastRecommendation = null
                     mainHandler.post { PlayerModel.shared.didReceiveRecommendations(skip.lib.Array(emptyList<YouTubeVideo>()), "おすすめを生成できませんでした") }
                     return@launch
                 }
-                progress("プレイリストに保存しています…")
-                val songs = tracks.map { track ->
-                    MusicItem(
-                        id = track.videoId.hashCode().toLong(),
-                        title = track.title,
-                        artist = track.artist,
-                        album = name,
-                        trackNumber = 0,
-                        duration = track.durationSeconds * 1000L,
-                        contentUri = "https://www.youtube.com/watch?v=${track.videoId}".toUri(),
-                        albumArtUri = track.thumbnailUrl.takeIf { it.isNotEmpty() }?.toUri(),
-                        format = "YT_STREAM"
-                    )
-                }
-                synchronized(playlists) {
-                    val existing = playlists.firstOrNull { it.name == name }
-                    if (existing != null) {
-                        existing.songs.clear()
-                        existing.songs.addAll(songs)
-                    } else {
-                        playlists.add(0, Playlist(System.currentTimeMillis(), name, songs.toMutableList(), ""))
-                    }
-                }
-                savePlaylists()
+                // Results are shown only; saving into the playlist store is an
+                // explicit user action (saveRecommendationPlaylist).
+                lastRecommendation = pair.first to tracks
                 val videos = tracks.map { track ->
                     YouTubeVideo(
                         id = track.videoId,
@@ -830,13 +809,50 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                 }
                 mainHandler.post {
                     PlayerModel.shared.didReceiveRecommendations(skip.lib.Array(videos), null)
-                    pushPlaylists()
-                    toast("「$name」に${tracks.size}曲を保存しました")
                 }
             } catch (e: CancellationException) {
                 mainHandler.post { PlayerModel.shared.didReceiveRecommendations(skip.lib.Array(emptyList<YouTubeVideo>()), "生成を中断しました") }
             } catch (e: Exception) {
                 mainHandler.post { PlayerModel.shared.didReceiveRecommendations(skip.lib.Array(emptyList<YouTubeVideo>()), e.message ?: "生成中にエラーが発生しました") }
+            }
+        }
+    }
+
+    /** Last generated list kept in memory for the explicit save action. */
+    @Volatile private var lastRecommendation: Pair<String, List<RecTrack>>? = null
+
+    override fun saveRecommendationPlaylist() {
+        val (name, tracks) = lastRecommendation ?: run {
+            mainHandler.post { toast("保存できる生成結果がありません") }
+            return
+        }
+        bgExecutor.execute {
+            val songs = tracks.map { track ->
+                MusicItem(
+                    id = track.videoId.hashCode().toLong(),
+                    title = track.title,
+                    artist = track.artist,
+                    album = name,
+                    trackNumber = 0,
+                    duration = track.durationSeconds * 1000L,
+                    contentUri = "https://www.youtube.com/watch?v=${track.videoId}".toUri(),
+                    albumArtUri = track.thumbnailUrl.takeIf { it.isNotEmpty() }?.toUri(),
+                    format = "YT_STREAM"
+                )
+            }
+            synchronized(playlists) {
+                val existing = playlists.firstOrNull { it.name == name }
+                if (existing != null) {
+                    existing.songs.clear()
+                    existing.songs.addAll(songs)
+                } else {
+                    playlists.add(0, Playlist(System.currentTimeMillis(), name, songs.toMutableList(), ""))
+                }
+            }
+            savePlaylists()
+            mainHandler.post {
+                pushPlaylists()
+                toast("「$name」に${tracks.size}曲を保存しました")
             }
         }
     }
@@ -848,6 +864,12 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     override fun setRecommendationUseAccount(enabled: Boolean) {
         context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
             .edit().putBoolean("recommend_use_account", enabled).apply()
+    }
+
+    override fun requestYouTubeLogin() {
+        val intent = Intent(context, com.jin.bitperfect.YouTubeLoginActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
     }
 
     override fun downloadYouTube(video: YouTubeVideo, autoplay: Boolean, playlistID: String?) {
@@ -1528,6 +1550,10 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             PlayerModel.shared.streamQuality = quality
             PlayerModel.shared.eqApplied = eqEnabled
             PlayerModel.shared.didUpdateAIRestoration(dauEnabled && DauControl.streamingActive.get(), DauControl.processingMs.toDouble())
+            PlayerModel.shared.didLoadRecommendationUseAccount(
+                context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
+                    .getBoolean("recommend_use_account", false)
+            )
         }
     }
 

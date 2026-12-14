@@ -39,13 +39,6 @@ internal class HomeView: View, MutableStruct {
             return player.current?.isStreaming == true
         }
 
-    private var showForYou: Boolean
-        get() = _showForYou.wrappedValue
-        set(newValue) {
-            _showForYou.wrappedValue = newValue
-        }
-    private var _showForYou: skip.ui.State<Boolean>
-
     override fun body(): View {
         return ComposeBuilder { composectx: ComposeContext ->
             ScrollView(showsIndicators = false) { ->
@@ -72,13 +65,6 @@ internal class HomeView: View, MutableStruct {
                                 .font(Font.system(size = 10.0))
                                 .foregroundColor(Theme.tertiaryText)
                                 .fixedSize(horizontal = false, vertical = true).Compose(composectx)
-
-                            sourcePill(title = "FOR YOU", active = true) { -> showForYou = true }.Compose(composectx)
-
-                            Text(LocalizedStringKey(stringLiteral = "再生履歴からおすすめプレイリストを生成します。"))
-                                .font(Font.system(size = 10.0))
-                                .foregroundColor(Theme.tertiaryText)
-                                .fixedSize(horizontal = false, vertical = true).Compose(composectx)
                             ComposeResult.ok
                         }
                     }
@@ -88,23 +74,8 @@ internal class HomeView: View, MutableStruct {
                     .fixedSize(horizontal = false, vertical = true).Compose(composectx)
                     ComposeResult.ok
                 }
-            }
-            .sheet(isPresented = Binding({ _showForYou.wrappedValue }, { it -> _showForYou.wrappedValue = it })) { ->
-                ComposeBuilder { composectx: ComposeContext ->
-                    ForYouView(player = player, onClose = { -> showForYou = false }).Compose(composectx)
-                    ComposeResult.ok
-                }
             }.Compose(composectx)
         }
-    }
-
-    @Composable
-    @Suppress("UNCHECKED_CAST")
-    override fun Evaluate(context: ComposeContext, options: Int): kotlin.collections.List<Renderable> {
-        val rememberedshowForYou by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showForYou) }
-        _showForYou = rememberedshowForYou
-
-        return super.Evaluate(context, options)
     }
 
     private fun sourcePill(title: String, active: Boolean, action: () -> Unit): View {
@@ -126,19 +97,15 @@ internal class HomeView: View, MutableStruct {
     }
 
 
-    private constructor(player: PlayerModel, openLibrary: () -> Unit, openStream: () -> Unit, showForYou: Boolean = false, privatep: Nothing? = null) {
+    constructor(player: PlayerModel, openLibrary: () -> Unit, openStream: () -> Unit) {
         this._player = skip.ui.Bindable(player)
         this.openLibrary = openLibrary
         this.openStream = openStream
-        this._showForYou = skip.ui.State(showForYou)
-    }
-
-    constructor(player: PlayerModel, openLibrary: () -> Unit, openStream: () -> Unit): this(player = player, openLibrary = openLibrary, openStream = openStream, privatep = null) {
     }
 
     override var supdate: ((Any) -> Unit)? = null
     override var smutatingcount = 0
-    override fun scopy(): MutableStruct = HomeView(player, openLibrary, openStream, showForYou)
+    override fun scopy(): MutableStruct = HomeView(player, openLibrary, openStream)
 }
 
 // MARK: - Signal deck

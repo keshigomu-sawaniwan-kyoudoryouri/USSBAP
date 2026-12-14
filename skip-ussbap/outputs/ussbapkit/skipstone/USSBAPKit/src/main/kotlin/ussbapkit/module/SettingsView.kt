@@ -75,10 +75,11 @@ internal class SettingsView: View {
 
                             NeonRowButton(title = "ダウンロード音源の管理", detail = "${player.downloadList.count} 曲") { -> showDownloadManager = true }.Compose(composectx)
 
-                            Toggle(isOn = Binding(get = { -> UserDefaults.standard.bool(forKey = "recommend_use_account") }, set = { it ->
-                                UserDefaults.standard.set(it, forKey = "recommend_use_account")
-                                player.setRecommendationUseAccount(it)
-                            })) { ->
+                            NeonRowButton(title = "YouTubeにログイン", detail = if (player.recommendUseAccount) "ログイン済み" else "未ログイン") { -> player.requestYouTubeLogin() }.Compose(composectx)
+
+                            // Bound straight to the model's @Published flag so the
+                            // switch flips immediately on tap (no reopen needed).
+                            Toggle(isOn = Binding(get = { -> player.recommendUseAccount }, set = { it -> player.setRecommendationUseAccount(it) })) { ->
                                 ComposeBuilder { composectx: ComposeContext ->
                                     VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->
                                         ComposeBuilder { composectx: ComposeContext ->

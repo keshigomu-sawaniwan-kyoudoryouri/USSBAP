@@ -158,6 +158,14 @@ class PlayerModel: ObservableObject {
             _recommendMode.wrappedValue = newValue
         }
     internal var _recommendMode: skip.model.Published<String> = skip.model.Published("myMix")
+    /// Whether personalized requests may use the logged-in cookie (persisted host-side).
+    internal var recommendUseAccount: Boolean
+        get() = _recommendUseAccount.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _recommendUseAccount.wrappedValue = newValue
+        }
+    internal var _recommendUseAccount: skip.model.Published<Boolean> = skip.model.Published(false)
 
     internal var downloadList: Array<DownloadInfo>
         get() = _downloadList.wrappedValue.sref({ this.downloadList = it })
@@ -628,7 +636,18 @@ class PlayerModel: ObservableObject {
 
     /// Opt-in for sending the login cookie with personalized feed requests.
     internal fun setRecommendationUseAccount(enabled: Boolean) {
+        recommendUseAccount = enabled
         sharedPlayerBridge?.setRecommendationUseAccount(enabled)
+    }
+
+    /// Save the last generated For You list into the playlist store.
+    internal fun saveRecommendationPlaylist() {
+        sharedPlayerBridge?.saveRecommendationPlaylist()
+    }
+
+    /// Open the YouTube cookie login screen.
+    internal fun requestYouTubeLogin() {
+        sharedPlayerBridge?.requestYouTubeLogin()
     }
 
     /// Re-fetch an imported YouTube playlist and append new tracks.
@@ -808,6 +827,10 @@ class PlayerModel: ObservableObject {
         isGeneratingRecommendations = false
         recommendError = error
         recommendProgress = null
+    }
+
+    fun didLoadRecommendationUseAccount(enabled: Boolean) {
+        recommendUseAccount = enabled
     }
 
     fun didUpdateDownloadProgress(videoID: String, value: Double?, error: String?) {

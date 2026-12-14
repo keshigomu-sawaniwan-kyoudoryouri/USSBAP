@@ -3,8 +3,12 @@ import SwiftUI
 /// "For You" recommendation screen (2-layer):
 /// layer 1 builds radio mixes from the local listening history,
 /// layer 2 (opt-in) reads the personalized YouTube Music home feed.
-/// Generated lists are saved into the normal playlist store, so the tracks
-/// then behave like any other imported YouTube track.
+/// Results stay in memory only; saving into the playlist store is an
+/// explicit user action.
+///
+/// Performance notes:
+/// - results render inside a LazyVStack so off-screen cards are never built
+/// - the view is shown inline in the Search tab (no sheet/modal stack)
 struct ForYouView: View {
     @ObservedObject var player: PlayerModel
     var onClose: () -> Void
@@ -15,100 +19,136 @@ struct ForYouView: View {
     ]
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 10) {
-                DeckSectionTitle(text: "FOR YOU")
-                    .padding(.top, 6)
+        LazyVStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("FOR YOU")
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .tracking(1.4)
+                    .foregroundColor(Theme.accent)
+                Spacer()
+                Button(action: onClose) {
+                    Text("閉じる")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(Theme.accent)
+                }
+            }
+            .padding(.top, 6)
 
-                HStack {
-                    Text("再生履歴からラジオを展開しておすすめを生成します。")
-                        .font(.system(size: 11))
+            Text("再生履歴からラジオを展開しておすすめを生成します。")
+                .font(.system(size: 11))
+                .foregroundColor(Theme.secondaryText)
+
+            HStack(spacing: 7) {
+                modePill("僕のミックス", mode: "myMix")
+                modePill("この曲のラジオ", mode: "songRadio")
+            }
+            HStack(spacing: 7) {
+                modePill("新曲開拓", mode: "neverHeard")
+                modePill("おすすめ(アカウント)", mode: "personalized")
+            }
+
+            if player.isGeneratingRecommendations {
+                generationProgress
+            } else {
+                tagChipRow
+            }
+
+            if !player.recommendUseAccount {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("YouTubeにログインすると、Googleのおすすめから生成できるようになります。")
+                        .font(.system(size: 10))
                         .foregroundColor(Theme.secondaryText)
-                    Spacer()
-                    Button(action: onClose) {
-                        Text("閉じる")
-                            .font(.system(size: 12, weight: .bold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(action: { player.requestYouTubeLogin() }) {
+                        Text("YouTubeにログイン")
+                            .font(.system(size: 11, weight: .bold))
                             .foregroundColor(Theme.accent)
                     }
                 }
+                .padding(.top, 2)
+            }
 
-                HStack(spacing: 7) {
-                    modePill("僕のミックス", mode: "myMix")
-                    modePill("この曲のラジオ", mode: "songRadio")
-                }
-                HStack(spacing: 7) {
-                    modePill("新曲開拓", mode: "neverHeard")
-                    modePill("おすすめ(アカウント)", mode: "personalized")
-                }
+            if let error = player.recommendError {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.alert)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-                if player.isGeneratingRecommendations {
-                    ShellCard(padding: 12) {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                                .tint(Theme.accent)
-                            Text(player.recommendProgress ?? "生成中…")
-                                .font(.system(size: 11))
-                                .foregroundColor(Theme.secondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer()
-                            Button(action: { player.cancelRecommendation() }) {
-                                Text("中断")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(Theme.alert)
-                            }
-                        }
-                    }
-                } else {
-                    HStack(spacing: 7) {
-                        Text("タグ:")
-                            .font(.system(size: 11))
-                            .foregroundColor(Theme.tertiaryText)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(genreChips, id: \.self) { chip in
-                                    Button(action: { player.generateRecommendations("tag:\(chip)") }) {
-                                        Text(chip)
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .foregroundColor(.white)
-                                            .padding(.horizontal, 9)
-                                            .padding(.vertical, 5)
-                                            .background(
-                                                Capsule().fill(player.recommendMode == "tag:\(chip)" ? Theme.accent : Theme.cardElevated)
-                                            )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-
-                if let error = player.recommendError {
-                    Text(error)
-                        .font(.system(size: 11))
-                        .foregroundColor(Theme.alert)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if !player.recommendResults.isEmpty {
-                    Text("\(player.recommendResults.count) 曲 — プレイリストに保存済み")
+            if !player.recommendResults.isEmpty {
+                HStack {
+                    Text("\(player.recommendResults.count) 曲")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(Theme.tertiaryText)
-                        .padding(.top, 2)
+                    Spacer()
+                    compactButton("プレイリストに保存", prominent: true) {
+                        player.saveRecommendationPlaylist()
+                    }
+                    .frame(maxWidth: 160)
+                }
+                .padding(.top, 4)
 
+                // LazyVStack: only visible cards are composed. A plain
+                // VStack here composed all 40 cards at once and made the
+                // screen unusably heavy.
+                LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(player.recommendResults) { video in
                         recommendCard(video)
                     }
-                } else if !player.isGeneratingRecommendations,
-                          player.recommendError == nil {
-                    Text("モードを選んで生成を開始してください。")
-                        .font(.system(size: 11))
-                        .foregroundColor(Theme.tertiaryText)
-                        .padding(.top, 6)
+                }
+            } else if !player.isGeneratingRecommendations,
+                      player.recommendError == nil {
+                Text("モードを選んで生成を開始してください。")
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.tertiaryText)
+                    .padding(.top, 6)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 10)
+    }
+
+    private var generationProgress: some View {
+        ShellCard(padding: 12) {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .tint(Theme.accent)
+                Text(player.recommendProgress ?? "生成中…")
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(action: { player.cancelRecommendation() }) {
+                    Text("中断")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(Theme.alert)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 10)
+        }
+    }
+
+    private var tagChipRow: some View {
+        HStack(spacing: 7) {
+            Text("タグ:")
+                .font(.system(size: 11))
+                .foregroundColor(Theme.tertiaryText)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(genreChips, id: \.self) { chip in
+                        Button(action: { player.generateRecommendations("tag:\(chip)") }) {
+                            ZStack {
+                                Capsule().fill(player.recommendMode == "tag:\(chip)" ? Theme.accent : Theme.cardElevated)
+                                Text(chip)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(player.recommendMode == "tag:\(chip)" ? Color.black : .white)
+                            }
+                            .frame(height: 26)
+                        }
+                        .padding(.horizontal, 2)
+                    }
+                }
+            }
+            .frame(height: 30)
         }
     }
 

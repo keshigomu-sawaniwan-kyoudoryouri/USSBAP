@@ -9,8 +9,6 @@ struct HomeView: View {
         player.current?.isStreaming == true
     }
 
-    @State private var showForYou = false
-
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 8) {
@@ -35,23 +33,11 @@ struct HomeView: View {
                     .font(.system(size: 10))
                     .foregroundColor(Theme.tertiaryText)
                     .fixedSize(horizontal: false, vertical: true)
-
-                sourcePill(title: "FOR YOU", active: true) {
-                    showForYou = true
-                }
-
-                Text("再生履歴からおすすめプレイリストを生成します。")
-                    .font(.system(size: 10))
-                    .foregroundColor(Theme.tertiaryText)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 14)
             .padding(.top, 0)
             .padding(.bottom, 10)
             .fixedSize(horizontal: false, vertical: true)
-        }
-        .sheet(isPresented: $showForYou) {
-            ForYouView(player: player, onClose: { showForYou = false })
         }
     }
 
