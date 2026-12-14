@@ -55,8 +55,11 @@ object RecommendationEngine {
 
     /** Expand one videoId into its YT Music radio (RDAMVM playlist). */
     private suspend fun radio(songVideoId: String): List<SongItem> =
-        YouTube.next(WatchEndpoint(videoId = songVideoId, playlistId = "RDAMVM$songVideoId"))
+        YouTube.next(WatchEndpoint(videoId = songVideoId, playlistId = radioPlaylistId(songVideoId)))
             .getOrNull()?.items?.filterIsInstance<SongItem>().orEmpty()
+
+    /** Radio playlist id for a seed video (exposed for unit tests). */
+    internal fun radioPlaylistId(videoId: String): String = "RDAMVM$videoId"
 
     /**
      * My Mix: shuffle the seed pool, expand up to 5 seeds into radios,

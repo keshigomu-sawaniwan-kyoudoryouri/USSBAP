@@ -83,6 +83,17 @@ open class PlayerBridge {
     open func streamYouTube(_ video: YouTubeVideo) {
     }
 
+    // MARK: Recommendations
+
+    open func generateRecommendations(_ mode: String) {
+    }
+
+    open func cancelRecommendation() {
+    }
+
+    open func setRecommendationUseAccount(_ enabled: Bool) {
+    }
+
     open func downloadYouTube(_ video: YouTubeVideo, autoplay: Bool, playlistID: String?) {
     }
 

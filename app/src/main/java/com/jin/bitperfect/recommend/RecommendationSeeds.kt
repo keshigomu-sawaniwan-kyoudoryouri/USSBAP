@@ -8,7 +8,6 @@ import com.jin.bitperfect.LibraryDB
 import com.jin.bitperfect.SearchRecommendationStore
 import com.jin.bitperfect.StreamHistoryStore
 import com.jin.bitperfect.YtMusicSearchHelper
-import com.jin.bitperfect.YtUrlParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -23,10 +22,26 @@ data class Seed(
 
 object RecommendationSeeds {
 
+    /**
+     * Extract a videoId from a stored history URL. History entries are watch
+     * URLs written by the app itself, so a `v=` parameter lookup is enough;
+     * kept free of android.net.Uri so it can be unit-tested on the JVM.
+     */
+    internal fun seedVideoId(url: String): String? {
+        val marker = url.indexOf("v=")
+        if (marker < 0) return null
+        val raw = url.substring(marker + 2)
+        val candidate = raw.substringBefore('&').take(11)
+        return candidate.takeIf { it.length == 11 && it.matches(Regex("[a-zA-Z0-9_-]{11}")) }
+    }
+
     /** Video ids the user disliked and therefore never wants as a seed. */
     fun dislikedVideoIds(context: Context): Set<String> =
         StreamHistoryStore.load(context)
-            .mapNotNull { entry -> YtUrlParser.parse(entry.url).videoId.takeIf { id -> id.isNotEmpty() && SearchRecommendationStore.isDisliked(context, entry.url) } }
+            .mapNotNull { entry ->
+                val id = seedVideoId(entry.url)
+                if (id != null && SearchRecommendationStore.isDisliked(context, entry.url)) id else null
+            }
             .toSet()
 
     /**
@@ -38,8 +53,8 @@ object RecommendationSeeds {
         val result = mutableListOf<Seed>()
         for (entry in StreamHistoryStore.load(context)) {
             if (result.size >= limit) break
-            val videoId = YtUrlParser.parse(entry.url).videoId
-            if (videoId.isEmpty() || videoId in disliked) continue
+            val videoId = seedVideoId(entry.url) ?: continue
+            if (videoId in disliked) continue
             result.add(Seed(videoId, entry.title, entry.uploader))
         }
         return result

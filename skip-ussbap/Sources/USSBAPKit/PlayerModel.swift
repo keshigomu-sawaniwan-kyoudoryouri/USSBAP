@@ -24,6 +24,12 @@ public final class PlayerModel: ObservableObject {
     @Published private(set) var youtubePlaylists: [YouTubePlaylist] = []
     @Published private(set) var youtubePlaylistError: String?
 
+    @Published private(set) var recommendResults: [YouTubeVideo] = []
+    @Published private(set) var isGeneratingRecommendations = false
+    @Published private(set) var recommendError: String?
+    @Published private(set) var recommendProgress: String?
+    @Published private(set) var recommendMode: String = "myMix"
+
     @Published private(set) var downloadList: [DownloadInfo] = []
 
     @Published private(set) var downloadProgress: [String: Double] = [:]
@@ -295,6 +301,29 @@ public final class PlayerModel: ObservableObject {
         sharedPlayerBridge?.preparePlaylistImport(sourceID: playlist.id, videoID: nil)
     }
 
+    // MARK: Recommendations
+
+    /// Generate a "For You" playlist in the given mode:
+    /// "myMix" / "songRadio" / "neverHeard" / "personalized" / "tag:<genre>".
+    func generateRecommendations(_ mode: String) {
+        guard !isGeneratingRecommendations else { return }
+        isGeneratingRecommendations = true
+        recommendError = nil
+        recommendResults = []
+        recommendProgress = nil
+        recommendMode = mode
+        sharedPlayerBridge?.generateRecommendations(mode)
+    }
+
+    func cancelRecommendation() {
+        sharedPlayerBridge?.cancelRecommendation()
+    }
+
+    /// Opt-in for sending the login cookie with personalized feed requests.
+    func setRecommendationUseAccount(_ enabled: Bool) {
+        sharedPlayerBridge?.setRecommendationUseAccount(enabled)
+    }
+
     /// Re-fetch an imported YouTube playlist and append new tracks.
     func refreshPlaylist(_ playlist: PlaylistSummary) {
         sharedPlayerBridge?.refreshPlaylist(playlist.id)
@@ -437,6 +466,17 @@ public final class PlayerModel: ObservableObject {
         youtubeResults = results
         isSearchingYouTube = false
         youtubeSearchError = error
+    }
+
+    public func didUpdateRecommendationProgress(_ message: String?) {
+        recommendProgress = message
+    }
+
+    public func didReceiveRecommendations(_ results: [YouTubeVideo], error: String?) {
+        recommendResults = results
+        isGeneratingRecommendations = false
+        recommendError = error
+        recommendProgress = nil
     }
 
     public func didUpdateDownloadProgress(videoID: String, value: Double?, error: String?) {

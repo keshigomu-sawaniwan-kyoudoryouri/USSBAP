@@ -75,6 +75,29 @@ internal class SettingsView: View {
 
                             NeonRowButton(title = "ダウンロード音源の管理", detail = "${player.downloadList.count} 曲") { -> showDownloadManager = true }.Compose(composectx)
 
+                            Toggle(isOn = Binding(get = { -> UserDefaults.standard.bool(forKey = "recommend_use_account") }, set = { it ->
+                                UserDefaults.standard.set(it, forKey = "recommend_use_account")
+                                player.setRecommendationUseAccount(it)
+                            })) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Text(LocalizedStringKey(stringLiteral = "おすすめにYouTubeアカウントを使用"))
+                                                .font(Font.system(size = 13.0, weight = Font.Weight.medium))
+                                                .foregroundColor(Color.white).Compose(composectx)
+                                            Text(LocalizedStringKey(stringLiteral = "ログイン中のYouTube cookieをGoogleのパーソナライズフィード取得に使います。OFFのときは端末内の履歴だけでおすすめを生成し、アカウント付きリクエストは行いません。"))
+                                                .font(Font.system(size = 10.0))
+                                                .foregroundColor(Theme.secondaryText)
+                                                .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }.Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }
+                            .tint(Theme.accent)
+                            .padding(Edge.Set.top, 10.0).Compose(composectx)
+
                             Text(LocalizedStringKey(stringLiteral = "低 = 48 kbps、中 = 128 kbps、高 = その動画の最高音質（通常 130 kbps 前後）。選択は保存され、再生中のストリームにもすぐ反映されます。64 kbps は YouTube の M4A にはないため、中は 128 kbps にしています。"))
                                 .font(Font.system(size = 10.0))
                                 .foregroundColor(Theme.tertiaryText)

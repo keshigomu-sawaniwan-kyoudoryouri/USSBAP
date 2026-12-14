@@ -123,6 +123,42 @@ class PlayerModel: ObservableObject {
         }
     internal var _youtubePlaylistError: skip.model.Published<String?> = skip.model.Published(null)
 
+    internal var recommendResults: Array<YouTubeVideo>
+        get() = _recommendResults.wrappedValue.sref({ this.recommendResults = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _recommendResults.wrappedValue = newValue.sref()
+        }
+    internal var _recommendResults: skip.model.Published<Array<YouTubeVideo>> = skip.model.Published(arrayOf())
+    internal var isGeneratingRecommendations: Boolean
+        get() = _isGeneratingRecommendations.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _isGeneratingRecommendations.wrappedValue = newValue
+        }
+    internal var _isGeneratingRecommendations: skip.model.Published<Boolean> = skip.model.Published(false)
+    internal var recommendError: String?
+        get() = _recommendError.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _recommendError.wrappedValue = newValue
+        }
+    internal var _recommendError: skip.model.Published<String?> = skip.model.Published(null)
+    internal var recommendProgress: String?
+        get() = _recommendProgress.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _recommendProgress.wrappedValue = newValue
+        }
+    internal var _recommendProgress: skip.model.Published<String?> = skip.model.Published(null)
+    internal var recommendMode: String
+        get() = _recommendMode.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _recommendMode.wrappedValue = newValue
+        }
+    internal var _recommendMode: skip.model.Published<String> = skip.model.Published("myMix")
+
     internal var downloadList: Array<DownloadInfo>
         get() = _downloadList.wrappedValue.sref({ this.downloadList = it })
         private set(newValue) {
@@ -570,6 +606,31 @@ class PlayerModel: ObservableObject {
         sharedPlayerBridge?.preparePlaylistImport(sourceID = playlist.id, videoID = null)
     }
 
+    // MARK: Recommendations
+
+    /// Generate a "For You" playlist in the given mode:
+    /// "myMix" / "songRadio" / "neverHeard" / "personalized" / "tag:<genre>".
+    internal fun generateRecommendations(mode: String) {
+        if (isGeneratingRecommendations) {
+            return
+        }
+        isGeneratingRecommendations = true
+        recommendError = null
+        recommendResults = arrayOf()
+        recommendProgress = null
+        recommendMode = mode
+        sharedPlayerBridge?.generateRecommendations(mode)
+    }
+
+    internal fun cancelRecommendation() {
+        sharedPlayerBridge?.cancelRecommendation()
+    }
+
+    /// Opt-in for sending the login cookie with personalized feed requests.
+    internal fun setRecommendationUseAccount(enabled: Boolean) {
+        sharedPlayerBridge?.setRecommendationUseAccount(enabled)
+    }
+
     /// Re-fetch an imported YouTube playlist and append new tracks.
     internal fun refreshPlaylist(playlist: PlaylistSummary) {
         sharedPlayerBridge?.refreshPlaylist(playlist.id)
@@ -736,6 +797,17 @@ class PlayerModel: ObservableObject {
         youtubeResults = results
         isSearchingYouTube = false
         youtubeSearchError = error
+    }
+
+    fun didUpdateRecommendationProgress(message: String?) {
+        recommendProgress = message
+    }
+
+    fun didReceiveRecommendations(results: Array<YouTubeVideo>, error: String?) {
+        recommendResults = results
+        isGeneratingRecommendations = false
+        recommendError = error
+        recommendProgress = null
     }
 
     fun didUpdateDownloadProgress(videoID: String, value: Double?, error: String?) {

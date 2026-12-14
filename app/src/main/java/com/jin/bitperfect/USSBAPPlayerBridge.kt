@@ -33,6 +33,16 @@ import ussbapkit.module.Track
 import ussbapkit.module.YouTubePlaylist
 import ussbapkit.module.YouTubeVideo
 import ussbapkit.module.registerPlayerBridge
+import com.jin.bitperfect.recommend.RecommendationEngine
+import com.jin.bitperfect.recommend.RecTrack
+import com.jin.bitperfect.recommend.RecommendationSeeds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
@@ -751,6 +761,93 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
 
     override fun streamYouTube(video: YouTubeVideo) {
         playStreamUrl("https://www.youtube.com/watch?v=${video.id}")
+    }
+
+    // MARK: Recommendations
+
+    private val recommendScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var recommendJob: Job? = null
+
+    override fun generateRecommendations(mode: String) {
+        recommendJob?.cancel()
+        recommendJob = recommendScope.launch {
+            try {
+                val useAccount = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
+                    .getBoolean("recommend_use_account", false)
+                val count = 40
+                val progress = { message: String ->
+                    mainHandler.post { PlayerModel.shared.didUpdateRecommendationProgress(message) }
+                    Unit
+                }
+                val pair = when (mode) {
+                    "personalized" -> "For You (YouTube)" to
+                        RecommendationEngine.generatePersonalized(context, count, useAccount, progress)
+                    "songRadio" -> null to RecommendationEngine.generateSongRadio(context, null, count, progress)
+                    "neverHeard" -> "新曲開拓" to RecommendationEngine.generateNeverHeard(context, count, progress)
+                    else -> {
+                        val tag = mode.removePrefix("tag:").ifBlank { "J-Pop" }
+                        "For You: $tag" to RecommendationEngine.generateFromTag(tag, count, progress)
+                    }
+                }
+                val name = pair.first ?: "この曲のラジオ"
+                val tracks = pair.second
+                if (tracks.isEmpty()) {
+                    mainHandler.post { PlayerModel.shared.didReceiveRecommendations(skip.lib.Array(emptyList<YouTubeVideo>()), "おすすめを生成できませんでした") }
+                    return@launch
+                }
+                progress("プレイリストに保存しています…")
+                val songs = tracks.map { track ->
+                    MusicItem(
+                        id = track.videoId.hashCode().toLong(),
+                        title = track.title,
+                        artist = track.artist,
+                        album = name,
+                        trackNumber = 0,
+                        duration = track.durationSeconds * 1000L,
+                        contentUri = "https://www.youtube.com/watch?v=${track.videoId}".toUri(),
+                        albumArtUri = track.thumbnailUrl.takeIf { it.isNotEmpty() }?.toUri(),
+                        format = "YT_STREAM"
+                    )
+                }
+                synchronized(playlists) {
+                    val existing = playlists.firstOrNull { it.name == name }
+                    if (existing != null) {
+                        existing.songs.clear()
+                        existing.songs.addAll(songs)
+                    } else {
+                        playlists.add(0, Playlist(System.currentTimeMillis(), name, songs.toMutableList(), ""))
+                    }
+                }
+                savePlaylists()
+                val videos = tracks.map { track ->
+                    YouTubeVideo(
+                        id = track.videoId,
+                        title = track.title,
+                        channel = track.artist,
+                        duration = track.durationSeconds,
+                        thumbnailURL = track.thumbnailUrl.takeIf { it.isNotEmpty() }
+                    )
+                }
+                mainHandler.post {
+                    PlayerModel.shared.didReceiveRecommendations(skip.lib.Array(videos), null)
+                    pushPlaylists()
+                    toast("「$name」に${tracks.size}曲を保存しました")
+                }
+            } catch (e: CancellationException) {
+                mainHandler.post { PlayerModel.shared.didReceiveRecommendations(skip.lib.Array(emptyList<YouTubeVideo>()), "生成を中断しました") }
+            } catch (e: Exception) {
+                mainHandler.post { PlayerModel.shared.didReceiveRecommendations(skip.lib.Array(emptyList<YouTubeVideo>()), e.message ?: "生成中にエラーが発生しました") }
+            }
+        }
+    }
+
+    override fun cancelRecommendation() {
+        recommendJob?.cancel()
+    }
+
+    override fun setRecommendationUseAccount(enabled: Boolean) {
+        context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("recommend_use_account", enabled).apply()
     }
 
     override fun downloadYouTube(video: YouTubeVideo, autoplay: Boolean, playlistID: String?) {

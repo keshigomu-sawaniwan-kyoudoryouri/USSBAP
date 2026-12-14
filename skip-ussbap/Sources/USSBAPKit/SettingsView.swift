@@ -35,6 +35,26 @@ struct SettingsView: View {
                     showDownloadManager = true
                 }
 
+                Toggle(isOn: Binding(
+                    get: { UserDefaults.standard.bool(forKey: "recommend_use_account") },
+                    set: {
+                        UserDefaults.standard.set($0, forKey: "recommend_use_account")
+                        player.setRecommendationUseAccount($0)
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("おすすめにYouTubeアカウントを使用")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(.white)
+                        Text("ログイン中のYouTube cookieをGoogleのパーソナライズフィード取得に使います。OFFのときは端末内の履歴だけでおすすめを生成し、アカウント付きリクエストは行いません。")
+                            .font(.system(size: 10))
+                            .foregroundColor(Theme.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(Theme.accent)
+                .padding(.top, 10)
+
                 Text("低 = 48 kbps、中 = 128 kbps、高 = その動画の最高音質（通常 130 kbps 前後）。選択は保存され、再生中のストリームにもすぐ反映されます。64 kbps は YouTube の M4A にはないため、中は 128 kbps にしています。")
                     .font(.system(size: 10))
                     .foregroundColor(Theme.tertiaryText)
