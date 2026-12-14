@@ -18,3 +18,4 @@ dependencyResolutionManagement {
 rootProject.name = "usb-bitperfect"
 include(":app")
 include(":dac-probe")
+include(":innertube")

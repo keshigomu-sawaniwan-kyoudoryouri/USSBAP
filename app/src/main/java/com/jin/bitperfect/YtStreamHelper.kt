@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import okhttp3.MediaType.Companion.toMediaType
+import com.jin.bitperfect.innertube.YouTube as InnerTubeYouTube
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -140,6 +141,9 @@ object YtStreamHelper {
         cookieMap = parseCookies(cookies)
         visitorData = prefs.getString(VISITOR_KEY, "") ?: ""
         cachePath = context.cacheDir.absolutePath
+        // Feed the stored session into the InnerTube discovery module so that
+        // account-based recommendations can reuse the same login as yt-dlp.
+        syncInnerTubeSession()
         // Warm the bundled yt-dlp once so the compatibility fallback does not
         // pay the full import cost on the first restricted video.
         Thread {
@@ -152,10 +156,25 @@ object YtStreamHelper {
         }
     }
 
-    fun setCookies(context: Context, value: String) { cookies = value; cookieMap = parseCookies(value); getEncryptedPrefs(context).edit().putString("yt_cookies", value).apply() }
-    fun setCookieMap(context: Context, map: Map<String, String>) { cookieMap = map.filterValues { it.isNotEmpty() }; cookies = cookieMap.entries.joinToString("; ") { "${it.key}=${it.value}" }; getEncryptedPrefs(context).edit().putString("yt_cookies", cookies).apply() }
-    fun clearCookies(context: Context) { cookies = ""; cookieMap = emptyMap(); getEncryptedPrefs(context).edit().remove("yt_cookies").apply() }
+    fun setCookies(context: Context, value: String) { cookies = value; cookieMap = parseCookies(value); getEncryptedPrefs(context).edit().putString("yt_cookies", value).apply(); syncInnerTubeSession() }
+    fun setCookieMap(context: Context, map: Map<String, String>) { cookieMap = map.filterValues { it.isNotEmpty() }; cookies = cookieMap.entries.joinToString("; ") { "${it.key}=${it.value}" }; getEncryptedPrefs(context).edit().putString("yt_cookies", cookies).apply(); syncInnerTubeSession() }
+    fun clearCookies(context: Context) { cookies = ""; cookieMap = emptyMap(); getEncryptedPrefs(context).edit().remove("yt_cookies").apply(); syncInnerTubeSession() }
     fun hasCookies(): Boolean = cookies.isNotEmpty()
+
+    /**
+     * Push (or clear) the stored YouTube session inside the InnerTube module.
+     * Never logs the cookie value itself - callers only see booleans.
+     */
+    private fun syncInnerTubeSession() {
+        runCatching {
+            if (hasCookies()) {
+                InnerTubeYouTube.setAccountSession(cookies, null)
+                if (visitorData.isNotEmpty()) InnerTubeYouTube.visitorData = visitorData
+            } else {
+                InnerTubeYouTube.setAccountSession(null, null)
+            }
+        }
+    }
     private fun saveVisitorData(value: String) {
         if (value.isEmpty() || value == visitorData) return
         visitorData = value
