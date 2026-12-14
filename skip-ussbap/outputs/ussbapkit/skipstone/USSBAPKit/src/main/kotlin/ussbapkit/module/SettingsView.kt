@@ -249,7 +249,7 @@ internal class SettingsView: View {
 
                     VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->
                         ComposeBuilder { composectx: ComposeContext ->
-                            Text(LocalizedStringKey(stringLiteral = "Build: 18")).Compose(composectx)
+                            Text(LocalizedStringKey(stringLiteral = "Build: 19")).Compose(composectx)
                             Text(LocalizedStringKey(stringLiteral = "Minimum: Android 14 (API 34)")).Compose(composectx)
                             Text(LocalizedStringKey(stringLiteral = "Audio Engine: ExoPlayer (Media3) / FFmpeg")).Compose(composectx)
                             Text(LocalizedStringKey(stringLiteral = "License: GPL-3.0")).Compose(composectx)

@@ -150,7 +150,7 @@ struct SettingsView: View {
                 .padding(.top, 2)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Build: 18")
+                Text("Build: 19")
                 Text("Minimum: Android 14 (API 34)")
                 Text("Audio Engine: ExoPlayer (Media3) / FFmpeg")
                 Text("License: GPL-3.0")
