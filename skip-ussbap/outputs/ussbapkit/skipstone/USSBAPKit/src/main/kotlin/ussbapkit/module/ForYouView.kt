@@ -166,10 +166,18 @@ internal class ForYouView: View, MutableStruct {
                         tagChipRow.Compose(composectx)
                     }
 
-                    if (!player.recommendUseAccount) {
+                    player.youtubeAccountWarning?.let { warning ->
+                        Text(warning)
+                            .font(Font.system(size = 10.0))
+                            .foregroundColor(Theme.warn)
+                            .fixedSize(horizontal = false, vertical = true)
+                            .padding(Edge.Set.top, 2.0).Compose(composectx)
+                    }
+
+                    if (!player.isYouTubeLoggedIn) {
                         VStack(alignment = HorizontalAlignment.leading, spacing = 5.0) { ->
                             ComposeBuilder { composectx: ComposeContext ->
-                                Text(LocalizedStringKey(stringLiteral = "YouTubeにログインすると、「YTMusicからのおすすめ」でGoogleのフィードから生成できるようになります。"))
+                                Text(LocalizedStringKey(stringLiteral = "YouTubeにログインすると、アカウントのミックスや高く評価した曲、Googleのパーソナライズフィードを利用できます。"))
                                     .font(Font.system(size = 10.0))
                                     .foregroundColor(Theme.secondaryText)
                                     .fixedSize(horizontal = false, vertical = true).Compose(composectx)
@@ -185,6 +193,15 @@ internal class ForYouView: View, MutableStruct {
                             }
                         }
                         .padding(Edge.Set.top, 2.0).Compose(composectx)
+                    } else {
+                        accountCard.Compose(composectx)
+                        if (!player.recommendUseAccount) {
+                            Text(LocalizedStringKey(stringLiteral = "「YTMusicからのおすすめ」でアカウントのフィードを使うには、設定の「おすすめにYouTubeアカウントを使用」をONにしてください。"))
+                                .font(Font.system(size = 10.0))
+                                .foregroundColor(Theme.secondaryText)
+                                .fixedSize(horizontal = false, vertical = true)
+                                .padding(Edge.Set.top, 2.0).Compose(composectx)
+                        }
                     }
 
                     player.recommendError?.let { error ->
@@ -237,7 +254,8 @@ internal class ForYouView: View, MutableStruct {
                 }
             }
             .padding(Edge.Set.horizontal, 14.0)
-            .padding(Edge.Set.bottom, 10.0).Compose(composectx)
+            .padding(Edge.Set.bottom, 10.0)
+            .onAppear { -> player.refreshYouTubeAccount(loadMixes = true) }.Compose(composectx)
         }
     }
 
@@ -248,6 +266,238 @@ internal class ForYouView: View, MutableStruct {
         _showModeDialog = rememberedshowModeDialog
 
         return super.Evaluate(context, options)
+    }
+
+    // MARK: - YT MUSIC account card
+
+    private fun accountDetail(account: YouTubeAccount): String {
+        var parts: Array<String> = arrayOf()
+        account.handle?.let { handle ->
+            if (!handle.isEmpty) {
+                parts.append(if (handle.hasPrefix("@")) handle else "@${handle}")
+            }
+        }
+        account.email?.let { email ->
+            if (!email.isEmpty) {
+                parts.append(email)
+            }
+        }
+        return parts.joined(separator = " · ")
+    }
+
+    private val accountCard: View
+        get() {
+            return ShellCard(padding = 12.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    VStack(alignment = HorizontalAlignment.leading, spacing = 9.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            HStack(spacing = 6.0) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Text(LocalizedStringKey(stringLiteral = "YT MUSIC アカウント"))
+                                        .font(Font.system(size = 10.0, weight = Font.Weight.bold, design = Font.Design.monospaced))
+                                        .foregroundColor(Theme.accent).Compose(composectx)
+                                    Spacer(minLength = 0.0).Compose(composectx)
+                                    if (player.isCheckingYouTubeAccount) {
+                                        ProgressView()
+                                            .tint(Theme.accent).Compose(composectx)
+                                    } else {
+                                        Button(action = { -> player.refreshYouTubeAccount(loadMixes = true) }) { ->
+                                            ComposeBuilder { composectx: ComposeContext ->
+                                                Image(systemName = "arrow.clockwise")
+                                                    .font(Font.system(size = 12.0, weight = Font.Weight.bold))
+                                                    .foregroundColor(Theme.secondaryText).Compose(composectx)
+                                                ComposeResult.ok
+                                            }
+                                        }
+                                        .buttonStyle(PlainButtonStyle.plain)
+                                        .disabled(player.isLoadingAccountContent).Compose(composectx)
+                                    }
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+
+                            player.youtubeAccount?.let { account ->
+                                VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        Text(account.name)
+                                            .font(Font.system(size = 14.0, weight = Font.Weight.bold))
+                                            .foregroundColor(Color.white)
+                                            .lineLimit(1).Compose(composectx)
+                                        if (!accountDetail(account).isEmpty) {
+                                            Text(accountDetail(account))
+                                                .font(Font.system(size = 10.0))
+                                                .foregroundColor(Theme.secondaryText)
+                                                .lineLimit(1).Compose(composectx)
+                                        }
+                                        ComposeResult.ok
+                                    }
+                                }.Compose(composectx)
+                            }
+
+                            Button(action = { -> player.playLikedMusic() }) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    ZStack { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Capsule().fill(if (player.isLoadingAccountContent) Theme.cardElevated else Theme.accent).Compose(composectx)
+                                            HStack(spacing = 6.0) { ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    Image(systemName = "heart.fill")
+                                                        .font(Font.system(size = 11.0, weight = Font.Weight.bold)).Compose(composectx)
+                                                    Text(LocalizedStringKey(stringLiteral = "高く評価した曲を再生"))
+                                                        .font(Font.system(size = 12.0, weight = Font.Weight.bold)).Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
+                                            }
+                                            .foregroundColor(if (player.isLoadingAccountContent) Theme.secondaryText else Color.black).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }
+                                    .frame(height = 36.0)
+                                    .frame(maxWidth = Double.infinity).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }
+                            .buttonStyle(PlainButtonStyle.plain)
+                            .disabled(player.isLoadingAccountContent).Compose(composectx)
+
+                            player.accountContentProgress?.let { progress ->
+                                HStack(spacing = 7.0) { ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        ProgressView()
+                                            .tint(Theme.accent).Compose(composectx)
+                                        Text(progress)
+                                            .font(Font.system(size = 10.0))
+                                            .foregroundColor(Theme.secondaryText)
+                                            .lineLimit(1).Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }.Compose(composectx)
+                            }
+
+                            player.accountContentError?.let { error ->
+                                Text(error)
+                                    .font(Font.system(size = 10.0))
+                                    .foregroundColor(Theme.alert)
+                                    .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+                            }
+
+                            accountMixesSection.Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+        }
+
+    private val accountMixesSection: View
+        get() {
+            return VStack(alignment = HorizontalAlignment.leading, spacing = 6.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    Text(LocalizedStringKey(stringLiteral = "アカウントのミックス"))
+                        .font(Font.system(size = 10.0, weight = Font.Weight.semibold, design = Font.Design.monospaced))
+                        .foregroundColor(Theme.tertiaryText)
+                        .padding(Edge.Set.top, 2.0).Compose(composectx)
+
+                    if (player.isLoadingAccountMixes) {
+                        HStack(spacing = 7.0) { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                ProgressView()
+                                    .tint(Theme.accent).Compose(composectx)
+                                Text(LocalizedStringKey(stringLiteral = "ミックスを読み込み中…"))
+                                    .font(Font.system(size = 10.0))
+                                    .foregroundColor(Theme.secondaryText).Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }.Compose(composectx)
+                    }
+
+                    player.accountMixesError?.let { error ->
+                        Text(error)
+                            .font(Font.system(size = 10.0))
+                            .foregroundColor(Theme.alert)
+                            .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+                        compactButton("ミックスを再読み込み") { -> player.loadAccountMixes() }.Compose(composectx)
+                    }
+
+                    if (!player.accountMixes.isEmpty) {
+                        ForEach(player.accountMixes) { mix ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                Button(action = { -> player.playAccountMix(mix) }) { ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        HStack(spacing = 9.0) { ->
+                                            ComposeBuilder { composectx: ComposeContext ->
+                                                accountMixThumbnail(mix).Compose(composectx)
+                                                VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->
+                                                    ComposeBuilder { composectx: ComposeContext ->
+                                                        Text(mix.title)
+                                                            .font(Font.system(size = 12.0, weight = Font.Weight.semibold))
+                                                            .foregroundColor(Color.white)
+                                                            .lineLimit(1).Compose(composectx)
+                                                        Text(mix.subtitle)
+                                                            .font(Font.system(size = 10.0))
+                                                            .foregroundColor(Theme.secondaryText)
+                                                            .lineLimit(1).Compose(composectx)
+                                                        ComposeResult.ok
+                                                    }
+                                                }.Compose(composectx)
+                                                Spacer(minLength = 0.0).Compose(composectx)
+                                                Image(systemName = "play.fill")
+                                                    .font(Font.system(size = 11.0, weight = Font.Weight.bold))
+                                                    .foregroundColor(Theme.accent).Compose(composectx)
+                                                ComposeResult.ok
+                                            }
+                                        }
+                                        .padding(Edge.Set.vertical, 3.0).Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }
+                                .buttonStyle(PlainButtonStyle.plain)
+                                .disabled(player.isLoadingAccountContent).Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }.Compose(composectx)
+                    } else if (!player.isLoadingAccountMixes && player.accountMixesError == null && !player.isCheckingYouTubeAccount) {
+                        compactButton("ミックスを取得") { -> player.loadAccountMixes() }.Compose(composectx)
+                    }
+                    ComposeResult.ok
+                }
+            }
+        }
+
+    private fun accountMixThumbnail(mix: AccountMix): View {
+        return Group { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                linvokeComposable l@{
+                    val matchtarget_0 = mix.thumbnailURL
+                    if (matchtarget_0 != null) {
+                        val text = matchtarget_0
+                        val matchtarget_1 = (try { URL(string = text) } catch (_: NullReturnException) { null })
+                        if (matchtarget_1 != null) {
+                            val url = matchtarget_1
+                            return@l AsyncImage(url = url, scale = 1.0, content = { image ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    image.resizable().aspectRatio(contentMode = ContentMode.fill).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }, placeholder = { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Rectangle().fill(Theme.cardElevated).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }).Compose(composectx)
+                        } else {
+                            return@l Rectangle().fill(Theme.cardElevated).Compose(composectx)
+                        }
+                    } else {
+                        return@l Rectangle().fill(Theme.cardElevated).Compose(composectx)
+                    }
+                }
+                ComposeResult.ok
+            }
+        }
+        .frame(width = 42.0, height = 42.0)
+        .clipShape(RoundedRectangle(cornerRadius = 5.0, style = RoundedCornerStyle.continuous))
     }
 
     private val generationProgress: View
@@ -360,9 +610,9 @@ internal class ForYouView: View, MutableStruct {
                     }
                 }.Compose(composectx)
 
-                val matchtarget_0 = player.downloadProgress[video.id]
-                if (matchtarget_0 != null) {
-                    val progress = matchtarget_0
+                val matchtarget_2 = player.downloadProgress[video.id]
+                if (matchtarget_2 != null) {
+                    val progress = matchtarget_2
                     ProgressView(value = progress)
                         .tint(Theme.accent)
                         .padding(Edge.Set.top, 10.0).Compose(composectx)
@@ -393,12 +643,12 @@ internal class ForYouView: View, MutableStruct {
         return Group { ->
             ComposeBuilder { composectx: ComposeContext ->
                 linvokeComposable l@{
-                    val matchtarget_1 = video.thumbnailURL
-                    if (matchtarget_1 != null) {
-                        val text = matchtarget_1
-                        val matchtarget_2 = (try { URL(string = text) } catch (_: NullReturnException) { null })
-                        if (matchtarget_2 != null) {
-                            val url = matchtarget_2
+                    val matchtarget_3 = video.thumbnailURL
+                    if (matchtarget_3 != null) {
+                        val text = matchtarget_3
+                        val matchtarget_4 = (try { URL(string = text) } catch (_: NullReturnException) { null })
+                        if (matchtarget_4 != null) {
+                            val url = matchtarget_4
                             return@l AsyncImage(url = url, scale = 1.0, content = { image ->
                                 ComposeBuilder { composectx: ComposeContext ->
                                     image.resizable().aspectRatio(contentMode = ContentMode.fill).Compose(composectx)

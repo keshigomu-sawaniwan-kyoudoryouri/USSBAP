@@ -123,9 +123,17 @@ struct ForYouView: View {
                 tagChipRow
             }
 
-            if !player.recommendUseAccount {
+            if let warning = player.youtubeAccountWarning {
+                Text(warning)
+                    .font(.system(size: 10))
+                    .foregroundColor(Theme.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+            }
+
+            if !player.isYouTubeLoggedIn {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("YouTubeにログインすると、「YTMusicからのおすすめ」でGoogleのフィードから生成できるようになります。")
+                    Text("YouTubeにログインすると、アカウントのミックスや高く評価した曲、Googleのパーソナライズフィードを利用できます。")
                         .font(.system(size: 10))
                         .foregroundColor(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -136,6 +144,15 @@ struct ForYouView: View {
                     }
                 }
                 .padding(.top, 2)
+            } else {
+                accountCard
+                if !player.recommendUseAccount {
+                    Text("「YTMusicからのおすすめ」でアカウントのフィードを使うには、設定の「おすすめにYouTubeアカウントを使用」をONにしてください。")
+                        .font(.system(size: 10))
+                        .foregroundColor(Theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
             }
 
             if let error = player.recommendError {
@@ -176,6 +193,175 @@ struct ForYouView: View {
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 10)
+        .onAppear {
+            player.refreshYouTubeAccount(loadMixes: true)
+        }
+    }
+
+    // MARK: - YT MUSIC account card
+
+    private func accountDetail(_ account: YouTubeAccount) -> String {
+        var parts: [String] = []
+        if let handle = account.handle, !handle.isEmpty {
+            parts.append(handle.hasPrefix("@") ? handle : "@\(handle)")
+        }
+        if let email = account.email, !email.isEmpty {
+            parts.append(email)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var accountCard: some View {
+        ShellCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 6) {
+                    Text("YT MUSIC アカウント")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundColor(Theme.accent)
+                    Spacer(minLength: 0)
+                    if player.isCheckingYouTubeAccount {
+                        ProgressView()
+                            .tint(Theme.accent)
+                    } else {
+                        Button(action: { player.refreshYouTubeAccount(loadMixes: true) }) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(Theme.secondaryText)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(player.isLoadingAccountContent)
+                    }
+                }
+
+                if let account = player.youtubeAccount {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(account.name)
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                        if !accountDetail(account).isEmpty {
+                            Text(accountDetail(account))
+                                .font(.system(size: 10))
+                                .foregroundColor(Theme.secondaryText)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+
+                Button(action: { player.playLikedMusic() }) {
+                    ZStack {
+                        Capsule().fill(player.isLoadingAccountContent ? Theme.cardElevated : Theme.accent)
+                        HStack(spacing: 6) {
+                            Image(systemName: "heart.fill")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("高く評価した曲を再生")
+                                .font(.system(size: 12, weight: .bold))
+                        }
+                        .foregroundColor(player.isLoadingAccountContent ? Theme.secondaryText : Color.black)
+                    }
+                    .frame(height: 36)
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.plain)
+                .disabled(player.isLoadingAccountContent)
+
+                if let progress = player.accountContentProgress {
+                    HStack(spacing: 7) {
+                        ProgressView()
+                            .tint(Theme.accent)
+                        Text(progress)
+                            .font(.system(size: 10))
+                            .foregroundColor(Theme.secondaryText)
+                            .lineLimit(1)
+                    }
+                }
+
+                if let error = player.accountContentError {
+                    Text(error)
+                        .font(.system(size: 10))
+                        .foregroundColor(Theme.alert)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                accountMixesSection
+            }
+        }
+    }
+
+    private var accountMixesSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("アカウントのミックス")
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundColor(Theme.tertiaryText)
+                .padding(.top, 2)
+
+            if player.isLoadingAccountMixes {
+                HStack(spacing: 7) {
+                    ProgressView()
+                        .tint(Theme.accent)
+                    Text("ミックスを読み込み中…")
+                        .font(.system(size: 10))
+                        .foregroundColor(Theme.secondaryText)
+                }
+            }
+
+            if let error = player.accountMixesError {
+                Text(error)
+                    .font(.system(size: 10))
+                    .foregroundColor(Theme.alert)
+                    .fixedSize(horizontal: false, vertical: true)
+                compactButton("ミックスを再読み込み") {
+                    player.loadAccountMixes()
+                }
+            }
+
+            if !player.accountMixes.isEmpty {
+                ForEach(player.accountMixes) { mix in
+                    Button(action: { player.playAccountMix(mix) }) {
+                        HStack(spacing: 9) {
+                            accountMixThumbnail(mix)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(mix.title)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .lineLimit(1)
+                                Text(mix.subtitle)
+                                    .font(.system(size: 10))
+                                    .foregroundColor(Theme.secondaryText)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(Theme.accent)
+                        }
+                        .padding(.vertical, 3)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(player.isLoadingAccountContent)
+                }
+            } else if !player.isLoadingAccountMixes && player.accountMixesError == nil && !player.isCheckingYouTubeAccount {
+                compactButton("ミックスを取得") {
+                    player.loadAccountMixes()
+                }
+            }
+        }
+    }
+
+    private func accountMixThumbnail(_ mix: AccountMix) -> some View {
+        Group {
+            if let text = mix.thumbnailURL, let url = URL(string: text) {
+                AsyncImage(url: url, scale: 1.0, content: { image in
+                    image.resizable().aspectRatio(contentMode: ContentMode.fill)
+                }, placeholder: {
+                    Rectangle().fill(Theme.cardElevated)
+                })
+            } else {
+                Rectangle().fill(Theme.cardElevated)
+            }
+        }
+        .frame(width: 42, height: 42)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
     }
 
     private var generationProgress: some View {

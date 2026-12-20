@@ -673,6 +673,55 @@ class YouTubePlaylist: Identifiable<String> {
     }
 }
 
+// MARK: - YouTube account
+
+class YouTubeAccount {
+    val name: String
+    val handle: String?
+    val email: String?
+    val photoURL: String?
+
+    constructor(name: String, handle: String?, email: String?, photoURL: String?) {
+        this.name = name
+        this.handle = handle
+        this.email = email
+        this.photoURL = photoURL
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (other !is YouTubeAccount) return false
+        return name == other.name && handle == other.handle && email == other.email && photoURL == other.photoURL
+    }
+
+    @androidx.annotation.Keep
+    companion object {
+    }
+}
+
+/// An account-dependent mix or playlist card from the personalized home feed.
+class AccountMix: Identifiable<String> {
+    override val id: String
+    val title: String
+    val subtitle: String
+    val thumbnailURL: String?
+
+    constructor(id: String, title: String, subtitle: String, thumbnailURL: String?) {
+        this.id = id
+        this.title = title
+        this.subtitle = subtitle
+        this.thumbnailURL = thumbnailURL
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (other !is AccountMix) return false
+        return id == other.id && title == other.title && subtitle == other.subtitle && thumbnailURL == other.thumbnailURL
+    }
+
+    @androidx.annotation.Keep
+    companion object {
+    }
+}
+
 // MARK: - Playlist summary
 
 @Suppress("MUST_BE_INITIALIZED")

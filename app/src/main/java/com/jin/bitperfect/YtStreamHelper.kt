@@ -80,6 +80,12 @@ object YtStreamHelper {
         private set
     @Volatile var cookieMap: Map<String, String> = emptyMap()
         private set
+    /** Brand-account page id for X-Goog-PageId (digits only, empty for personal accounts). */
+    @Volatile var delegatedPageId: String = ""
+        private set
+    /** Google session index for X-Goog-AuthUser (defaults to "0"). */
+    @Volatile var authUser: String = "0"
+        private set
     @Volatile var visitorData: String = ""
         private set
     private var cachePath: String = ""
@@ -139,6 +145,8 @@ object YtStreamHelper {
         val prefs = getEncryptedPrefs(context)
         cookies = prefs.getString("yt_cookies", "") ?: ""
         cookieMap = parseCookies(cookies)
+        delegatedPageId = prefs.getString("yt_delegated_page_id", "") ?: ""
+        authUser = prefs.getString("yt_auth_user", "0") ?: "0"
         visitorData = prefs.getString(VISITOR_KEY, "") ?: ""
         cachePath = context.cacheDir.absolutePath
         // Feed the stored session into the InnerTube discovery module so that
@@ -158,8 +166,26 @@ object YtStreamHelper {
 
     fun setCookies(context: Context, value: String) { cookies = value; cookieMap = parseCookies(value); getEncryptedPrefs(context).edit().putString("yt_cookies", value).apply(); syncInnerTubeSession() }
     fun setCookieMap(context: Context, map: Map<String, String>) { cookieMap = map.filterValues { it.isNotEmpty() }; cookies = cookieMap.entries.joinToString("; ") { "${it.key}=${it.value}" }; getEncryptedPrefs(context).edit().putString("yt_cookies", cookies).apply(); syncInnerTubeSession() }
-    fun clearCookies(context: Context) { cookies = ""; cookieMap = emptyMap(); getEncryptedPrefs(context).edit().remove("yt_cookies").apply(); syncInnerTubeSession() }
+    /** Replace brand-account page id / session index accompanying the current cookie session. */
+    fun setAccountSessionOptions(context: Context, pageId: String?, authUserValue: String?) {
+        val cleanPage = pageId?.trim()?.takeIf { it.matches(Regex("^[0-9]{1,32}$")) }.orEmpty()
+        val cleanAuth = authUserValue?.trim()?.takeIf { it.matches(Regex("^[0-9]{1,3}$")) } ?: "0"
+        delegatedPageId = cleanPage
+        authUser = cleanAuth
+        getEncryptedPrefs(context).edit().apply {
+            if (cleanPage.isEmpty()) remove("yt_delegated_page_id") else putString("yt_delegated_page_id", cleanPage)
+            if (cleanAuth == "0") remove("yt_auth_user") else putString("yt_auth_user", cleanAuth)
+        }.apply()
+        syncInnerTubeSession()
+    }
+    fun clearCookies(context: Context) {
+        cookies = ""; cookieMap = emptyMap(); delegatedPageId = ""; authUser = "0"
+        getEncryptedPrefs(context).edit().remove("yt_cookies").remove("yt_delegated_page_id").remove("yt_auth_user").apply()
+        syncInnerTubeSession()
+    }
     fun hasCookies(): Boolean = cookies.isNotEmpty()
+    /** True when a usable auth cookie (__Secure-3PAPISID or SAPISID) accompanies the stored cookies. */
+    fun hasAccountSession(): Boolean = InnerTubeYouTube.hasAccountSession()
 
     /**
      * Push (or clear) the stored YouTube session inside the InnerTube module.
@@ -168,7 +194,7 @@ object YtStreamHelper {
     private fun syncInnerTubeSession() {
         runCatching {
             if (hasCookies()) {
-                InnerTubeYouTube.setAccountSession(cookies, null)
+                InnerTubeYouTube.setAccountSession(cookies, delegatedPageId.ifEmpty { null }, authUser)
                 if (visitorData.isNotEmpty()) InnerTubeYouTube.visitorData = visitorData
             } else {
                 InnerTubeYouTube.setAccountSession(null, null)

@@ -167,6 +167,78 @@ class PlayerModel: ObservableObject {
         }
     internal var _recommendUseAccount: skip.model.Published<Boolean> = skip.model.Published(false)
 
+    // MARK: YouTube account (cookie login)
+    internal var isYouTubeLoggedIn: Boolean
+        get() = _isYouTubeLoggedIn.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _isYouTubeLoggedIn.wrappedValue = newValue
+        }
+    internal var _isYouTubeLoggedIn: skip.model.Published<Boolean> = skip.model.Published(false)
+    internal var youtubeAccount: YouTubeAccount?
+        get() = _youtubeAccount.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _youtubeAccount.wrappedValue = newValue
+        }
+    internal var _youtubeAccount: skip.model.Published<YouTubeAccount?> = skip.model.Published(null)
+    internal var youtubeAccountWarning: String?
+        get() = _youtubeAccountWarning.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _youtubeAccountWarning.wrappedValue = newValue
+        }
+    internal var _youtubeAccountWarning: skip.model.Published<String?> = skip.model.Published(null)
+    internal var isCheckingYouTubeAccount: Boolean
+        get() = _isCheckingYouTubeAccount.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _isCheckingYouTubeAccount.wrappedValue = newValue
+        }
+    internal var _isCheckingYouTubeAccount: skip.model.Published<Boolean> = skip.model.Published(false)
+    internal var accountMixes: Array<AccountMix>
+        get() = _accountMixes.wrappedValue.sref({ this.accountMixes = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _accountMixes.wrappedValue = newValue.sref()
+        }
+    internal var _accountMixes: skip.model.Published<Array<AccountMix>> = skip.model.Published(arrayOf())
+    internal var isLoadingAccountMixes: Boolean
+        get() = _isLoadingAccountMixes.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _isLoadingAccountMixes.wrappedValue = newValue
+        }
+    internal var _isLoadingAccountMixes: skip.model.Published<Boolean> = skip.model.Published(false)
+    internal var accountMixesError: String?
+        get() = _accountMixesError.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _accountMixesError.wrappedValue = newValue
+        }
+    internal var _accountMixesError: skip.model.Published<String?> = skip.model.Published(null)
+    internal var isLoadingAccountContent: Boolean
+        get() = _isLoadingAccountContent.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _isLoadingAccountContent.wrappedValue = newValue
+        }
+    internal var _isLoadingAccountContent: skip.model.Published<Boolean> = skip.model.Published(false)
+    internal var accountContentProgress: String?
+        get() = _accountContentProgress.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _accountContentProgress.wrappedValue = newValue
+        }
+    internal var _accountContentProgress: skip.model.Published<String?> = skip.model.Published(null)
+    internal var accountContentError: String?
+        get() = _accountContentError.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _accountContentError.wrappedValue = newValue
+        }
+    internal var _accountContentError: skip.model.Published<String?> = skip.model.Published(null)
+
     internal var downloadList: Array<DownloadInfo>
         get() = _downloadList.wrappedValue.sref({ this.downloadList = it })
         private set(newValue) {
@@ -650,6 +722,47 @@ class PlayerModel: ObservableObject {
         sharedPlayerBridge?.requestYouTubeLogin()
     }
 
+    // MARK: YouTube account content
+
+    /// Re-check the stored YouTube Music cookie/account. When [loadMixes] is
+    /// true, the account mix list is also refreshed if the account is valid.
+    internal fun refreshYouTubeAccount(loadMixes: Boolean = false) {
+        isCheckingYouTubeAccount = true
+        sharedPlayerBridge?.refreshYouTubeAccount(loadMixes = loadMixes)
+    }
+
+    /// Load the account's mixes from the logged-in home feed.
+    internal fun loadAccountMixes() {
+        if (!isYouTubeLoggedIn) {
+            return
+        }
+        isLoadingAccountMixes = true
+        accountMixesError = null
+        sharedPlayerBridge?.loadAccountMixes()
+    }
+
+    /// Queue-play the logged-in account's Liked Music playlist.
+    internal fun playLikedMusic() {
+        if (!isYouTubeLoggedIn || isLoadingAccountContent) {
+            return
+        }
+        isLoadingAccountContent = true
+        accountContentError = null
+        accountContentProgress = "高く評価した曲を読み込み中…"
+        sharedPlayerBridge?.playLikedMusic()
+    }
+
+    /// Queue-play one account mix from the personalized home feed.
+    internal fun playAccountMix(mix: AccountMix) {
+        if (!isYouTubeLoggedIn || isLoadingAccountContent) {
+            return
+        }
+        isLoadingAccountContent = true
+        accountContentError = null
+        accountContentProgress = "「${mix.title}」を読み込み中…"
+        sharedPlayerBridge?.playAccountMix(mix)
+    }
+
     /// Re-fetch an imported YouTube playlist and append new tracks.
     internal fun refreshPlaylist(playlist: PlaylistSummary) {
         sharedPlayerBridge?.refreshPlaylist(playlist.id)
@@ -831,6 +944,36 @@ class PlayerModel: ObservableObject {
 
     fun didLoadRecommendationUseAccount(enabled: Boolean) {
         recommendUseAccount = enabled
+    }
+
+    fun didUpdateAccountStatus(loggedIn: Boolean, account: YouTubeAccount?, warning: String?) {
+        val changedAccount = youtubeAccount != account
+        isYouTubeLoggedIn = loggedIn
+        youtubeAccount = account
+        youtubeAccountWarning = warning
+        isCheckingYouTubeAccount = false
+        if (!loggedIn || changedAccount) {
+            accountMixes = arrayOf()
+            accountMixesError = null
+            isLoadingAccountMixes = false
+        }
+    }
+
+    fun didUpdateAccountMixes(mixes: Array<AccountMix>, error: String?) {
+        accountMixes = mixes
+        accountMixesError = error
+        isLoadingAccountMixes = false
+    }
+
+    fun didBeginAccountMixesLoad() {
+        isLoadingAccountMixes = true
+        accountMixesError = null
+    }
+
+    fun didUpdateAccountContent(progress: String?, error: String?) {
+        accountContentProgress = progress
+        accountContentError = error
+        isLoadingAccountContent = progress != null
     }
 
     fun didUpdateDownloadProgress(videoID: String, value: Double?, error: String?) {

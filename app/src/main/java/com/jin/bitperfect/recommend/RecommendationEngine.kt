@@ -195,7 +195,7 @@ object RecommendationEngine {
         useAccount: Boolean,
         onProgress: (String) -> Unit,
     ): List<RecTrack> = withContext(Dispatchers.IO) {
-        val loggedIn = com.jin.bitperfect.YtStreamHelper.hasCookies()
+        val loggedIn = YouTube.hasAccountSession()
         if (!useAccount || !loggedIn) {
             onProgress(if (useAccount) "YouTube未ログインなので端末履歴ベースで生成します…" else "アカウント利用がOFFなので端末履歴ベースで生成します…")
             return@withContext generateMyMix(context, count, onProgress)
@@ -203,8 +203,7 @@ object RecommendationEngine {
 
         onProgress("YouTubeのおすすめフィードを取得中…")
         try {
-            YouTube.useLoginForBrowse = true
-            val home = YouTube.home(maxContinuations = 2).getOrNull()
+            val home = YouTube.home(maxContinuations = 2, authenticated = true).getOrNull()
             val pool = home?.sections.orEmpty()
                 .flatMap { it.items }
                 .filterIsInstance<SongItem>()
@@ -218,8 +217,6 @@ object RecommendationEngine {
         } catch (e: Exception) {
             onProgress("フィード取得に失敗(${e.message ?: "network"})、端末履歴ベースに切り替えます…")
             generateMyMix(context, count, onProgress)
-        } finally {
-            YouTube.useLoginForBrowse = false
         }
     }
 

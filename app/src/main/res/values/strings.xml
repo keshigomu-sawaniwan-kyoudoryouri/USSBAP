@@ -214,14 +214,25 @@
     <string name="youtube_login_title">YouTube Login</string>
     <string name="youtube_login">Log in to YouTube (get cookies)</string>
     <string name="youtube_logout">Delete cookies (log out)</string>
-    <string name="youtube_login_manual">Paste cookies manually</string>
+    <string name="youtube_login_manual">Paste cookie</string>
     <string name="youtube_login_save">Save cookies</string>
     <string name="youtube_login_close">Close</string>
-    <string name="youtube_login_hint">Sign in with Google. Cookies are captured automatically. If Google blocks WebView sign-in, paste a cookie header from your browser instead.</string>
+    <string name="youtube_login_hint">Sign in with Google. Cookies are captured and checked against your YouTube Music account. If Google blocks WebView sign-in, use “Paste cookie” with a browser export.</string>
     <string name="youtube_login_status_logged_in">Cookies saved (logged in)</string>
     <string name="youtube_login_status_logged_out">Not logged in</string>
     <string name="youtube_cookie_saved">Cookies saved</string>
     <string name="youtube_cookie_empty">No cookies were captured</string>
+    <string name="youtube_login_paste_title">Paste cookie</string>
+    <string name="youtube_login_paste_action">Save &amp; verify</string>
+    <string name="youtube_login_paste_cookie_hint">Cookie header / Cookie-Editor or EditThisCookie JSON / Netscape cookies.txt</string>
+    <string name="youtube_login_paste_page_id_hint">Brand account PageId (optional, digits)</string>
+    <string name="youtube_login_paste_auth_user_hint">X-Goog-AuthUser (usually 0)</string>
+    <string name="youtube_login_paste_saved" formatted="true">Saved %1$d cookies</string>
+    <string name="youtube_login_paste_expired_skipped" formatted="true"> (%1$d expired skipped)</string>
+    <string name="youtube_login_status_checking">Checking YouTube Music account…</string>
+    <string name="youtube_login_status_verified" formatted="true">Signed in: %1$s</string>
+    <string name="youtube_login_status_invalid">This cookie is invalid or expired. Sign in again or paste a fresh cookie.</string>
+    <string name="youtube_login_verified_toast" formatted="true">YouTube Music verified: %1$s</string>
     <string name="ytdlp_status_unknown">yt-dlp: checking…</string>
     <string name="ytdlp_status">yt-dlp: %1$s%2$s</string>
     <string name="ytdlp_status_updated"> (updated)</string>

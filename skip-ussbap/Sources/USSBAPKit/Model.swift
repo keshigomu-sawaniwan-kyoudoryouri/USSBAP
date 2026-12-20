@@ -377,6 +377,37 @@ public struct YouTubePlaylist: Identifiable, Equatable {
     }
 }
 
+// MARK: - YouTube account
+
+public struct YouTubeAccount: Equatable, Sendable {
+    public let name: String
+    public let handle: String?
+    public let email: String?
+    public let photoURL: String?
+
+    public init(name: String, handle: String?, email: String?, photoURL: String?) {
+        self.name = name
+        self.handle = handle
+        self.email = email
+        self.photoURL = photoURL
+    }
+}
+
+/// An account-dependent mix or playlist card from the personalized home feed.
+public struct AccountMix: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let subtitle: String
+    public let thumbnailURL: String?
+
+    public init(id: String, title: String, subtitle: String, thumbnailURL: String?) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.thumbnailURL = thumbnailURL
+    }
+}
+
 // MARK: - Playlist summary
 
 public public struct PlaylistSummary: Identifiable, Equatable {

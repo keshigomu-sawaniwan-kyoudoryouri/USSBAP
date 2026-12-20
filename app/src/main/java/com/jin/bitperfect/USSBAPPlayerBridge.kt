@@ -33,9 +33,13 @@ import ussbapkit.module.Track
 import ussbapkit.module.YouTubePlaylist
 import ussbapkit.module.YouTubeVideo
 import ussbapkit.module.registerPlayerBridge
+import com.jin.bitperfect.innertube.YouTube
+import com.jin.bitperfect.innertube.models.SongItem
 import com.jin.bitperfect.recommend.RecommendationEngine
 import com.jin.bitperfect.recommend.RecTrack
 import com.jin.bitperfect.recommend.RecommendationSeeds
+import ussbapkit.module.AccountMix
+import ussbapkit.module.YouTubeAccount
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -871,6 +875,199 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         val intent = Intent(context, com.jin.bitperfect.YouTubeLoginActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(intent) }
+    }
+
+    // MARK: YouTube account (cookie login)
+
+    private val accountScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var accountCheckJob: Job? = null
+    @Volatile private var accountMixesJob: Job? = null
+    @Volatile private var accountContentJob: Job? = null
+    @Volatile private var pendingLoadMixes = false
+
+    /**
+     * Called by the login screen after it has already verified the account so
+     * the shared UI model reflects the new state without a duplicate request.
+     */
+    fun notifyAccountStatus(loggedIn: Boolean, info: com.jin.bitperfect.innertube.models.AccountInfo?, warning: String?) {
+        val account = info?.let {
+            YouTubeAccount(
+                name = it.name,
+                handle = it.channelHandle,
+                email = it.email,
+                photoURL = it.photoUrl,
+            )
+        }
+        mainHandler.post {
+            PlayerModel.shared.didUpdateAccountStatus(loggedIn, account, warning)
+        }
+    }
+
+    override fun refreshYouTubeAccount(loadMixes: Boolean) {
+        if (loadMixes) pendingLoadMixes = true
+        accountCheckJob?.cancel()
+        accountCheckJob = accountScope.launch {
+            val shouldLoadMixes = loadMixes || pendingLoadMixes
+            // Never issue an account request when logged out / no auth cookie.
+            if (!YtStreamHelper.hasCookies()) {
+                pendingLoadMixes = false
+                mainHandler.post { PlayerModel.shared.didUpdateAccountStatus(false, null, null) }
+                return@launch
+            }
+            if (!YtStreamHelper.hasAccountSession()) {
+                pendingLoadMixes = false
+                mainHandler.post {
+                    PlayerModel.shared.didUpdateAccountStatus(
+                        false,
+                        null,
+                        "Cookieが無効または期限切れです。SAPISID / __Secure-3PAPISID を含むCookieでログインし直してください。",
+                    )
+                }
+                return@launch
+            }
+            val result = withContext(Dispatchers.IO) { YouTube.accountInfo() }
+            result.fold(
+                onSuccess = { info ->
+                    val account = YouTubeAccount(
+                        name = info.name,
+                        handle = info.channelHandle,
+                        email = info.email,
+                        photoURL = info.photoUrl,
+                    )
+                    mainHandler.post {
+                        PlayerModel.shared.didUpdateAccountStatus(true, account, null)
+                        if (shouldLoadMixes) {
+                            pendingLoadMixes = false
+                            fetchAccountMixes()
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    pendingLoadMixes = false
+                    val detail = error.message?.takeIf { it.isNotBlank() }
+                    val warning = "Cookieが無効または期限切れです。再ログインするか、Cookieを貼り付け直してください。" +
+                        if (detail != null) " ($detail)" else ""
+                    mainHandler.post {
+                        PlayerModel.shared.didUpdateAccountStatus(false, null, warning)
+                    }
+                },
+            )
+        }
+    }
+
+    override fun loadAccountMixes() {
+        fetchAccountMixes()
+    }
+
+    private fun fetchAccountMixes() {
+        accountMixesJob?.cancel()
+        if (!YtStreamHelper.hasAccountSession()) {
+            mainHandler.post {
+                PlayerModel.shared.didUpdateAccountMixes(
+                    skip.lib.Array(emptyList<AccountMix>()),
+                    "YouTubeアカウントにログインしていません",
+                )
+            }
+            return
+        }
+        mainHandler.post { PlayerModel.shared.didBeginAccountMixesLoad() }
+        accountMixesJob = accountScope.launch {
+            val result = withContext(Dispatchers.IO) { YouTube.accountMixes(maxContinuations = 3, limit = 8) }
+            result.fold(
+                onSuccess = { mixes ->
+                    val items = mixes.map { mix ->
+                        AccountMix(
+                            id = mix.playlistId,
+                            title = mix.title,
+                            subtitle = mix.subtitle ?: "ミックス",
+                            thumbnailURL = mix.thumbnailUrl.takeIf { it.isNotBlank() },
+                        )
+                    }
+                    mainHandler.post {
+                        PlayerModel.shared.didUpdateAccountMixes(skip.lib.Array(items), null)
+                    }
+                },
+                onFailure = { error ->
+                    mainHandler.post {
+                        PlayerModel.shared.didUpdateAccountMixes(
+                            skip.lib.Array(emptyList<AccountMix>()),
+                            error.message?.takeIf { it.isNotBlank() } ?: "アカウントのミックスを取得できませんでした",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    override fun playLikedMusic() {
+        playAccountContent(emptyMessage = "高く評価した曲を取得できませんでした") {
+            YouTube.likedMusic(limit = 300).getOrThrow()
+        }
+    }
+
+    override fun playAccountMix(mix: AccountMix) {
+        playAccountContent(emptyMessage = "「${mix.title}」の曲を取得できませんでした") {
+            val queued = YouTube.queue(playlistId = mix.id, authenticated = true).getOrNull().orEmpty()
+            if (queued.isNotEmpty()) queued else YouTube.playlist(mix.id).getOrThrow().songs
+        }
+    }
+
+    /** Resolve account songs via InnerTube, then play them through the existing queued YT stream path. */
+    private fun playAccountContent(emptyMessage: String, fetch: suspend () -> List<SongItem>) {
+        if (!YtStreamHelper.hasAccountSession()) {
+            mainHandler.post {
+                PlayerModel.shared.didUpdateAccountContent(null, "YouTubeアカウントにログインしていません")
+            }
+            return
+        }
+        accountContentJob?.cancel()
+        accountContentJob = accountScope.launch {
+            try {
+                val songs = withContext(Dispatchers.IO) { fetch() }
+                val items = songs.mapNotNull(::accountSongToMusicItem)
+                if (items.isEmpty()) {
+                    mainHandler.post {
+                        PlayerModel.shared.didUpdateAccountContent(null, emptyMessage)
+                    }
+                    return@launch
+                }
+                mainHandler.post {
+                    if (controller == null) {
+                        PlayerModel.shared.didUpdateAccountContent(null, "再生の準備ができていません")
+                        return@post
+                    }
+                    val tracks = items.map { register(it) }
+                    play(skip.lib.Array(tracks), 0)
+                    PlayerModel.shared.didUpdateAccountContent(null, null)
+                }
+            } catch (e: CancellationException) {
+                mainHandler.post { PlayerModel.shared.didUpdateAccountContent(null, "読み込みを中断しました") }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    PlayerModel.shared.didUpdateAccountContent(
+                        null,
+                        e.message?.takeIf { it.isNotBlank() } ?: emptyMessage,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun accountSongToMusicItem(song: SongItem): MusicItem? {
+        val videoId = song.id.takeIf { it.length == 11 } ?: return null
+        val artist = song.artists.joinToString(", ") { it.name }.ifBlank { "Unknown Artist" }
+        val thumb = song.thumbnail.takeIf { it.isNotBlank() }?.toUri()
+        return MusicItem(
+            id = videoId.hashCode().toLong(),
+            title = song.title.ifBlank { videoId },
+            artist = artist,
+            album = song.album?.name?.takeIf { it.isNotBlank() } ?: "YouTube Music",
+            trackNumber = 0,
+            duration = (song.duration ?: 0).toLong() * 1000L,
+            contentUri = "https://www.youtube.com/watch?v=$videoId".toUri(),
+            albumArtUri = thumb,
+            format = "YT_STREAM",
+        )
     }
 
     override fun downloadYouTube(video: YouTubeVideo, autoplay: Boolean, playlistID: String?) {

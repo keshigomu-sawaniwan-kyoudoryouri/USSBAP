@@ -211,14 +211,25 @@
     <string name="youtube_login_title">YouTube ログイン</string>
     <string name="youtube_login">YouTubeにログイン（Cookie取得）</string>
     <string name="youtube_logout">Cookieを削除（ログアウト）</string>
-    <string name="youtube_login_manual">Cookieを手動で貼り付け</string>
+    <string name="youtube_login_manual">Cookie を貼り付ける</string>
     <string name="youtube_login_save">Cookieを保存</string>
     <string name="youtube_login_close">閉じる</string>
-    <string name="youtube_login_hint">Googleアカウントでログインしてください。成功するとCookieが自動保存されます。WebViewログインがGoogleに拒否された場合は、ブラウザからCookieヘッダを貼り付けてください。</string>
+    <string name="youtube_login_hint">Googleアカウントでログインしてください。成功するとCookieが自動保存され、YouTube Musicのアカウントを確認します。WebViewログインが拒否された場合は「Cookie を貼り付ける」から貼り付けてください。</string>
     <string name="youtube_login_status_logged_in">Cookie保存済み（ログイン中）</string>
     <string name="youtube_login_status_logged_out">未ログイン</string>
     <string name="youtube_cookie_saved">Cookieを保存しました</string>
     <string name="youtube_cookie_empty">Cookieを取得できませんでした</string>
+    <string name="youtube_login_paste_title">Cookie を貼り付ける</string>
+    <string name="youtube_login_paste_action">保存して確認</string>
+    <string name="youtube_login_paste_cookie_hint">Cookieヘッダー / Cookie-Editor・EditThisCookie のJSON / Netscape cookies.txt を貼り付け</string>
+    <string name="youtube_login_paste_page_id_hint">ブランドアカウントのPageId（任意・数字）</string>
+    <string name="youtube_login_paste_auth_user_hint">X-Goog-AuthUser（通常は0）</string>
+    <string name="youtube_login_paste_saved" formatted="true">%1$d 件のCookieを保存しました</string>
+    <string name="youtube_login_paste_expired_skipped" formatted="true">（期限切れ %1$d 件を除外）</string>
+    <string name="youtube_login_status_checking">YouTube Music アカウントを確認中…</string>
+    <string name="youtube_login_status_verified" formatted="true">ログイン確認済み: %1$s</string>
+    <string name="youtube_login_status_invalid">Cookieが無効または期限切れです。再ログインするか、Cookieを貼り付け直してください。</string>
+    <string name="youtube_login_verified_toast" formatted="true">YouTube Music ログイン確認済み: %1$s</string>
     <string name="ytdlp_status_unknown">yt-dlp: 確認中…</string>
     <string name="ytdlp_status">yt-dlp: %1$s%2$s</string>
     <string name="ytdlp_status_updated">（更新版）</string>

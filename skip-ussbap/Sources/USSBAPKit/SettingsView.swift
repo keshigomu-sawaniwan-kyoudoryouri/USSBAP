@@ -35,8 +35,31 @@ struct SettingsView: View {
                     showDownloadManager = true
                 }
 
-                NeonRowButton(title: "YouTubeにログイン", detail: player.recommendUseAccount ? "ログイン済み" : "未ログイン") {
+                NeonRowButton(title: "YouTubeにログイン", detail: youtubeLoginDetail) {
                     player.requestYouTubeLogin()
+                }
+
+                if let account = player.youtubeAccount, player.isYouTubeLoggedIn {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(account.name)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.white)
+                        if !accountDetail(account).isEmpty {
+                            Text(accountDetail(account))
+                                .font(.system(size: 10))
+                                .foregroundColor(Theme.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+
+                if let warning = player.youtubeAccountWarning {
+                    Text(warning)
+                        .font(.system(size: 10))
+                        .foregroundColor(Theme.warn)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
                 }
 
                 // Bound straight to the model's @Published flag so the
@@ -49,7 +72,7 @@ struct SettingsView: View {
                         Text("おすすめにYouTubeアカウントを使用")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundColor(.white)
-                        Text("ログイン中のYouTube cookieをGoogleのパーソナライズフィード取得に使います。OFFのときは端末内の履歴だけでおすすめを生成し、アカウント付きリクエストは行いません。")
+                        Text("ログイン中のYouTube cookieをGoogleのパーソナライズフィード取得に使います。OFFのときは「YTMusicからのおすすめ」を端末内の履歴だけで生成します。")
                             .font(.system(size: 10))
                             .foregroundColor(Theme.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
@@ -92,7 +115,10 @@ struct SettingsView: View {
         .sheet(isPresented: $showDownloadManager) {
             DownloadManageView(player: player)
         }
-        .onAppear { player.fetchDownloadList() }
+        .onAppear {
+            player.fetchDownloadList()
+            player.refreshYouTubeAccount(loadMixes: false)
+        }
         .sheet(isPresented: $showLicenses) {
             LicensesView(mode: LicensesView.Mode.licenses)
         }
@@ -109,6 +135,23 @@ struct SettingsView: View {
         } message: {
             Text("音質はダウンロードに使います。ストリーミングは開始速度を優先して約 96 kbps で再生します。")
         }
+    }
+
+    private var youtubeLoginDetail: String {
+        if !player.isYouTubeLoggedIn { return "未ログイン" }
+        if let account = player.youtubeAccount { return account.name }
+        return "ログイン済み"
+    }
+
+    private func accountDetail(_ account: YouTubeAccount) -> String {
+        var parts: [String] = []
+        if let handle = account.handle, !handle.isEmpty {
+            parts.append(handle.hasPrefix("@") ? handle : "@\(handle)")
+        }
+        if let email = account.email, !email.isEmpty {
+            parts.append(email)
+        }
+        return parts.joined(separator: " · ")
     }
 
     private var header: some View {
@@ -138,7 +181,7 @@ struct SettingsView: View {
 
     private var appInfo: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("USSBAP v1.4.0")
+            Text("USSBAP v1.8.0")
                 .font(.system(size: 18, weight: .bold))
                 .foregroundColor(.white)
             Text("USB Streaming BitPerfect Audio Player")
@@ -150,7 +193,7 @@ struct SettingsView: View {
                 .padding(.top, 2)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Build: 19")
+                Text("Build: 20")
                 Text("Minimum: Android 14 (API 34)")
                 Text("Audio Engine: ExoPlayer (Media3) / FFmpeg")
                 Text("License: GPL-3.0")
@@ -600,7 +643,7 @@ struct LicensesView: View {
                 .font(.system(size: 14, weight: .bold))
                 .foregroundColor(Theme.accent)
 
-            Text("Version 1.4.0 (build 7) · 2026-11-28")
+            Text("Version 1.8.0 (build 20) · 2026-12-21")
                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                 .foregroundColor(Theme.tertiaryText)
 
@@ -630,6 +673,8 @@ struct LicensesView: View {
 
             disclosureSection("5. プライバシー", """
             音声データを開発者のサーバーへ送信しません。YouTube のストリーミング / 検索、歌詞取得 (LRCLIB / lyrics.ovh) は各サービスの通信です。EQ・AI・再生設定は端末内の SharedPreferences に保存します。
+
+            YouTube ログイン Cookie は端末内の暗号化ストレージに保存し、YouTube Music のログイン確認・アカウント依存コンテンツ（高く評価した曲 / アカウントのミックス / パーソナライズフィード）の取得にのみ使用します。未ログイン時はアカウント向けリクエストを送信しません。
             """)
 
             disclosureSection("6. iOS 版との違い", """

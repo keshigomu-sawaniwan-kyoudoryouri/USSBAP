@@ -7,6 +7,8 @@ import com.jin.bitperfect.innertube.models.YouTubeLocale
 import com.jin.bitperfect.innertube.models.body.*
 import com.jin.bitperfect.innertube.utils.parseCookieString
 import com.jin.bitperfect.innertube.utils.playbackPageId
+import com.jin.bitperfect.innertube.utils.normalizeAuthUser
+import com.jin.bitperfect.innertube.utils.selectAccountSapisid
 import com.jin.bitperfect.innertube.utils.sha1
 import io.ktor.client.*
 import io.ktor.client.engine.okhttp.*
@@ -31,19 +33,34 @@ class InnerTube {
     )
     var visitorData: String? = null
     var dataSyncId: String? = null
-    @Volatile private var auth = AccountAuth(null, null, null)
+    @Volatile private var auth = AccountAuth(null, null, null, "0")
     var cookie: String?
         get() = auth.cookie
         set(value) {
             if (auth.cookie != value) setAccountSession(value, null)
         }
 
-    fun setAccountSession(cookie: String?, delegatedPageId: String?) {
-        val sapisid = cookie?.let { parseCookieString(it)["SAPISID"] }
-        auth = AccountAuth(cookie, sapisid, playbackPageId(sapisid, delegatedPageId))
+    /** True only when a cookie header with __Secure-3PAPISID or SAPISID is configured. */
+    val hasAccountSession: Boolean
+        get() = auth.cookie != null && auth.sapisid != null
+
+    fun setAccountSession(cookie: String?, delegatedPageId: String?, authUser: String? = null) {
+        val normalizedCookie = cookie?.takeIf { it.isNotBlank() }
+        val sapisid = selectAccountSapisid(normalizedCookie)
+        auth = AccountAuth(
+            cookie = normalizedCookie,
+            sapisid = sapisid,
+            delegatedPageId = playbackPageId(sapisid, delegatedPageId),
+            authUser = normalizeAuthUser(authUser),
+        )
     }
 
-    private data class AccountAuth(val cookie: String?, val sapisid: String?, val delegatedPageId: String?)
+    private data class AccountAuth(
+        val cookie: String?,
+        val sapisid: String?,
+        val delegatedPageId: String?,
+        val authUser: String,
+    )
 
     /**
      * Optional trace of which requests carry the account: set it (e.g. to Timber.d) to see, per request, whether
@@ -89,13 +106,14 @@ class InnerTube {
     }
 
     private fun HttpRequestBuilder.ytClient(
-        client: YouTubeClient, setLogin: Boolean = false, useDelegatedPage: Boolean = false,
+        client: YouTubeClient, setLogin: Boolean = false,
     ) {
         val account = auth
         val hasAccountCookie = account.cookie != null && account.sapisid != null
         authTrace?.invoke(
             "client=${client.clientName} setLogin=$setLogin loginSupported=${client.loginSupported} " +
                 "account=${setLogin && client.loginSupported && hasAccountCookie} " +
+                "brand=${account.delegatedPageId != null} authUser=${account.authUser} " +
                 "dataSyncId=${dataSyncId != null} visitorData=${visitorData != null}"
         )
         contentType(ContentType.Application.Json)
@@ -105,11 +123,13 @@ class InnerTube {
             append("X-YouTube-Client-Version", client.clientVersion)
             append("X-Origin", client.requestOrigin())
             append("Referer", client.requestReferer())
-            if (setLogin && client.loginSupported) {
-                account.cookie?.let { cookie ->
+            if (setLogin && client.loginSupported && hasAccountCookie) {
+                val cookie = account.cookie
+                val sapisid = account.sapisid
+                if (cookie != null && sapisid != null) {
                     append("cookie", cookie)
-                    val sapisid = account.sapisid ?: return@let
-                    if (useDelegatedPage) account.delegatedPageId?.let { append("X-Goog-PageId", it) }
+                    append("X-Goog-AuthUser", account.authUser)
+                    account.delegatedPageId?.let { append("X-Goog-PageId", it) }
                     val currentTime = System.currentTimeMillis() / 1000
                     val sapisidHash = sha1("$currentTime $sapisid ${client.requestOrigin()}")
                     append("Authorization", "SAPISIDHASH ${currentTime}_${sapisidHash}")
@@ -179,7 +199,7 @@ class InnerTube {
         setLogin: Boolean = true,
     ) = withRetry {
         httpClient.post("player") {
-            ytClient(client, setLogin = setLogin, useDelegatedPage = client == YouTubeClient.WEB_REMIX)
+            ytClient(client, setLogin = setLogin)
             setBody(
                 PlayerBody(
                     context = client.toContext(locale, visitorData, if (setLogin) dataSyncId else null).let {
@@ -212,7 +232,7 @@ class InnerTube {
         client: YouTubeClient = YouTubeClient.WEB_REMIX,
     ) = withRetry {
     httpClient.get(url) {
-            ytClient(client, true, useDelegatedPage = client == YouTubeClient.WEB_REMIX)
+            ytClient(client, true)
             parameter("ver", "2")
             parameter("c", client.clientName)
             parameter("cpn", cpn)
@@ -302,12 +322,13 @@ class InnerTube {
         client: YouTubeClient,
         videoIds: List<String>?,
         playlistId: String?,
+        authenticated: Boolean = false,
     ) = withRetry {
         httpClient.post("music/get_queue") {
-            ytClient(client)
+            ytClient(client, setLogin = authenticated)
             setBody(
                 GetQueueBody(
-                    context = client.toContext(locale, visitorData, null),
+                    context = client.toContext(locale, visitorData, dataSyncId?.takeIf { authenticated && it.isNotBlank() }),
                     videoIds = videoIds,
                     playlistId = playlistId
                 )

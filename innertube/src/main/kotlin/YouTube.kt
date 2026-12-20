@@ -33,6 +33,8 @@ import com.jin.bitperfect.innertube.models.response.NextResponse
 import com.jin.bitperfect.innertube.models.response.PlayerResponse
 import com.jin.bitperfect.innertube.models.response.SearchResponse
 import com.jin.bitperfect.innertube.utils.parseCookieString
+import com.jin.bitperfect.innertube.pages.AccountMix
+import com.jin.bitperfect.innertube.pages.accountMixes
 import com.jin.bitperfect.innertube.pages.AlbumPage
 import com.jin.bitperfect.innertube.pages.ArtistItemsContinuationPage
 import com.jin.bitperfect.innertube.pages.ArtistItemsPage
@@ -125,9 +127,11 @@ object YouTube {
         set(value) {
             innerTube.cookie = value
         }
-    fun setAccountSession(cookie: String?, delegatedPageId: String?) {
-        innerTube.setAccountSession(cookie, delegatedPageId)
+    fun setAccountSession(cookie: String?, delegatedPageId: String?, authUser: String? = null) {
+        innerTube.setAccountSession(cookie, delegatedPageId, authUser)
     }
+    /** True when a cookie header with SAPISID / __Secure-3PAPISID is configured. */
+    fun hasAccountSession(): Boolean = innerTube.hasAccountSession
     var proxy: Proxy?
         get() = innerTube.proxy
         set(value) {
@@ -543,8 +547,9 @@ object YouTube {
      * The returned [HomePage.continuation] lets the caller load the rest in the background with [homeMore],
      * so the first screen of rows no longer waits for every page.
      */
-    suspend fun home(maxContinuations: Int? = null): Result<HomePage> = runCatching {
-        var response = innerTube.browse(WEB_REMIX, browseId = "FEmusic_home").body<BrowseResponse>()
+    suspend fun home(maxContinuations: Int? = null, authenticated: Boolean = false): Result<HomePage> = runCatching {
+        if (authenticated) check(hasAccountSession()) { "YouTubeアカウントにログインしていません" }
+        var response = innerTube.browse(WEB_REMIX, browseId = "FEmusic_home", setLogin = authenticated).body<BrowseResponse>()
         var continuation = response.contents?.singleColumnBrowseResultsRenderer?.tabs?.firstOrNull()
             ?.tabRenderer?.content?.sectionListRenderer?.continuations?.getContinuation()
         val sections = response.contents?.singleColumnBrowseResultsRenderer?.tabs?.firstOrNull()
@@ -555,7 +560,7 @@ object YouTube {
             }.toMutableList()
         var fetched = 0
         while (continuation != null && (maxContinuations == null || fetched < maxContinuations)) {
-            response = innerTube.browse(WEB_REMIX, continuation = continuation).body<BrowseResponse>()
+            response = innerTube.browse(WEB_REMIX, continuation = continuation, setLogin = authenticated).body<BrowseResponse>()
             continuation = response.continuationContents?.sectionListContinuation?.continuations?.getContinuation()
             sections += response.continuationContents?.sectionListContinuation?.contents
                 ?.mapNotNull { it.musicCarouselShelfRenderer }
@@ -568,12 +573,17 @@ object YouTube {
     }
 
     /** Loads the remaining home pages after a limited [home] call. */
-    suspend fun homeMore(continuationToken: String, maxContinuations: Int = 1): Result<HomePage> = runCatching {
+    suspend fun homeMore(
+        continuationToken: String,
+        maxContinuations: Int = 1,
+        authenticated: Boolean = false,
+    ): Result<HomePage> = runCatching {
+        if (authenticated) check(hasAccountSession()) { "YouTubeアカウントにログインしていません" }
         var continuation: String? = continuationToken
         val sections = mutableListOf<HomePage.Section>()
         var fetched = 0
         while (continuation != null && fetched < maxContinuations.coerceAtLeast(1)) {
-            val response = innerTube.browse(WEB_REMIX, continuation = continuation).body<BrowseResponse>()
+            val response = innerTube.browse(WEB_REMIX, continuation = continuation, setLogin = authenticated).body<BrowseResponse>()
             continuation = response.continuationContents?.sectionListContinuation?.continuations?.getContinuation()
             sections += response.continuationContents?.sectionListContinuation?.contents
                 ?.mapNotNull { it.musicCarouselShelfRenderer }
@@ -974,16 +984,52 @@ object YouTube {
         RelatedPage(songs, albums, artists, playlists)
     }
 
-    suspend fun queue(videoIds: List<String>? = null, playlistId: String? = null): Result<List<SongItem>> = runCatching {
+    suspend fun queue(
+        videoIds: List<String>? = null,
+        playlistId: String? = null,
+        authenticated: Boolean = false,
+    ): Result<List<SongItem>> = runCatching {
+        if (authenticated) check(hasAccountSession()) { "YouTubeアカウントにログインしていません" }
         if (videoIds != null) {
             assert(videoIds.size <= MAX_GET_QUEUE_SIZE) // Max video limit
         }
-        innerTube.getQueue(WEB_REMIX, videoIds, playlistId).body<GetQueueResponse>().queueDatas
+        innerTube.getQueue(WEB_REMIX, videoIds, playlistId, authenticated).body<GetQueueResponse>().queueDatas
             .mapNotNull {
                 it.content.playlistPanelVideoRenderer?.let { renderer ->
                     NextPage.fromPlaylistPanelVideoRenderer(renderer)
                 }
             }
+    }
+
+    /**
+     * Liked Music playlist ("LM" / browseId "VLLM"). Requires a logged-in
+     * session; never sends a request when no usable auth cookie is configured.
+     */
+    suspend fun likedMusic(limit: Int = 300): Result<List<SongItem>> = runCatching {
+        check(hasAccountSession()) { "YouTubeアカウントにログインしていません" }
+        val first = playlist("LM").getOrThrow()
+        val songs = LinkedHashMap<String, SongItem>()
+        first.songs.forEach { songs.putIfAbsent(it.id, it) }
+        var continuation = first.songsContinuation ?: first.continuation
+        val seen = mutableSetOf<String>()
+        var pages = 0
+        while (continuation != null && songs.size < limit && pages < 20 && seen.add(continuation)) {
+            val page = playlistContinuation(continuation).getOrThrow()
+            page.songs.forEach { songs.putIfAbsent(it.id, it) }
+            continuation = page.continuation
+            pages++
+        }
+        songs.values.take(limit)
+    }
+
+    /**
+     * Account mixes/playlist cards from the logged-in personalized home feed.
+     * Never sends a request when no usable auth cookie is configured.
+     */
+    suspend fun accountMixes(maxContinuations: Int = 3, limit: Int = 20): Result<List<AccountMix>> = runCatching {
+        check(hasAccountSession()) { "YouTubeアカウントにログインしていません" }
+        val home = home(maxContinuations = maxContinuations, authenticated = true).getOrThrow()
+        home.accountMixes(limit)
     }
 
     suspend fun transcript(videoId: String): Result<String> = runCatching {
@@ -998,10 +1044,14 @@ object YouTube {
     }
 
     suspend fun accountInfo(): Result<AccountInfo> = runCatching {
-        innerTube.accountMenu(WEB_REMIX).body<AccountMenuResponse>()
-            .actions[0].openPopupAction.popup.multiPageMenuRenderer
-            .header?.activeAccountHeaderRenderer
-            ?.toAccountInfo()!!
+        check(hasAccountSession()) { "YouTubeアカウントにログインしていません" }
+        val response = innerTube.accountMenu(WEB_REMIX).body<AccountMenuResponse>()
+        val active = response.actions.firstOrNull()
+            ?.openPopupAction?.popup?.multiPageMenuRenderer
+            ?.header?.activeAccountHeaderRenderer
+            ?: error("YouTubeアカウントを確認できませんでした（Cookieが無効または期限切れの可能性があります）")
+        active.toAccountInfo()
+            ?: error("YouTubeアカウントを確認できませんでした（Cookieが無効または期限切れの可能性があります）")
     }
 
     @JvmInline

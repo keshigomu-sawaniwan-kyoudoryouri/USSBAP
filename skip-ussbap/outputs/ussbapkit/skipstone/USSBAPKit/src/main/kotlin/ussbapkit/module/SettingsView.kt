@@ -8,6 +8,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import skip.lib.*
+import skip.lib.Array
 
 import skip.ui.*
 import skip.foundation.*
@@ -75,7 +76,35 @@ internal class SettingsView: View {
 
                             NeonRowButton(title = "ダウンロード音源の管理", detail = "${player.downloadList.count} 曲") { -> showDownloadManager = true }.Compose(composectx)
 
-                            NeonRowButton(title = "YouTubeにログイン", detail = if (player.recommendUseAccount) "ログイン済み" else "未ログイン") { -> player.requestYouTubeLogin() }.Compose(composectx)
+                            NeonRowButton(title = "YouTubeにログイン", detail = youtubeLoginDetail) { -> player.requestYouTubeLogin() }.Compose(composectx)
+
+                            player.youtubeAccount?.let { account ->
+                                if (player.isYouTubeLoggedIn) {
+                                    VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Text(account.name)
+                                                .font(Font.system(size = 12.0, weight = Font.Weight.semibold))
+                                                .foregroundColor(Color.white).Compose(composectx)
+                                            if (!accountDetail(account).isEmpty) {
+                                                Text(accountDetail(account))
+                                                    .font(Font.system(size = 10.0))
+                                                    .foregroundColor(Theme.secondaryText)
+                                                    .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+                                            }
+                                            ComposeResult.ok
+                                        }
+                                    }
+                                    .padding(Edge.Set.horizontal, 4.0).Compose(composectx)
+                                }
+                            }
+
+                            player.youtubeAccountWarning?.let { warning ->
+                                Text(warning)
+                                    .font(Font.system(size = 10.0))
+                                    .foregroundColor(Theme.warn)
+                                    .fixedSize(horizontal = false, vertical = true)
+                                    .padding(Edge.Set.horizontal, 4.0).Compose(composectx)
+                            }
 
                             // Bound straight to the model's @Published flag so the
                             // switch flips immediately on tap (no reopen needed).
@@ -86,7 +115,7 @@ internal class SettingsView: View {
                                             Text(LocalizedStringKey(stringLiteral = "おすすめにYouTubeアカウントを使用"))
                                                 .font(Font.system(size = 13.0, weight = Font.Weight.medium))
                                                 .foregroundColor(Color.white).Compose(composectx)
-                                            Text(LocalizedStringKey(stringLiteral = "ログイン中のYouTube cookieをGoogleのパーソナライズフィード取得に使います。OFFのときは端末内の履歴だけでおすすめを生成し、アカウント付きリクエストは行いません。"))
+                                            Text(LocalizedStringKey(stringLiteral = "ログイン中のYouTube cookieをGoogleのパーソナライズフィード取得に使います。OFFのときは「YTMusicからのおすすめ」を端末内の履歴だけで生成します。"))
                                                 .font(Font.system(size = 10.0))
                                                 .foregroundColor(Theme.secondaryText)
                                                 .fixedSize(horizontal = false, vertical = true).Compose(composectx)
@@ -139,7 +168,10 @@ internal class SettingsView: View {
                     ComposeResult.ok
                 }
             }
-            .onAppear { -> player.fetchDownloadList() }
+            .onAppear { ->
+                player.fetchDownloadList()
+                player.refreshYouTubeAccount(loadMixes = false)
+            }
             .sheet(isPresented = Binding({ _showLicenses.wrappedValue }, { it -> _showLicenses.wrappedValue = it })) { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     LicensesView(mode = LicensesView.Mode.licenses).Compose(composectx)
@@ -202,6 +234,32 @@ internal class SettingsView: View {
         return super.Evaluate(context, options)
     }
 
+    private val youtubeLoginDetail: String
+        get() {
+            if (!player.isYouTubeLoggedIn) {
+                return "未ログイン"
+            }
+            player.youtubeAccount?.let { account ->
+                return account.name
+            }
+            return "ログイン済み"
+        }
+
+    private fun accountDetail(account: YouTubeAccount): String {
+        var parts: Array<String> = arrayOf()
+        account.handle?.let { handle ->
+            if (!handle.isEmpty) {
+                parts.append(if (handle.hasPrefix("@")) handle else "@${handle}")
+            }
+        }
+        account.email?.let { email ->
+            if (!email.isEmpty) {
+                parts.append(email)
+            }
+        }
+        return parts.joined(separator = " · ")
+    }
+
     private val header: View
         get() {
             return HStack { ->
@@ -236,7 +294,7 @@ internal class SettingsView: View {
         get() {
             return VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    Text(LocalizedStringKey(stringLiteral = "USSBAP v1.4.0"))
+                    Text(LocalizedStringKey(stringLiteral = "USSBAP v1.8.0"))
                         .font(Font.system(size = 18.0, weight = Font.Weight.bold))
                         .foregroundColor(Color.white).Compose(composectx)
                     Text(LocalizedStringKey(stringLiteral = "USB Streaming BitPerfect Audio Player"))
@@ -249,7 +307,7 @@ internal class SettingsView: View {
 
                     VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->
                         ComposeBuilder { composectx: ComposeContext ->
-                            Text(LocalizedStringKey(stringLiteral = "Build: 19")).Compose(composectx)
+                            Text(LocalizedStringKey(stringLiteral = "Build: 20")).Compose(composectx)
                             Text(LocalizedStringKey(stringLiteral = "Minimum: Android 14 (API 34)")).Compose(composectx)
                             Text(LocalizedStringKey(stringLiteral = "Audio Engine: ExoPlayer (Media3) / FFmpeg")).Compose(composectx)
                             Text(LocalizedStringKey(stringLiteral = "License: GPL-3.0")).Compose(composectx)
@@ -849,7 +907,7 @@ internal class LicensesView: View {
                         .font(Font.system(size = 14.0, weight = Font.Weight.bold))
                         .foregroundColor(Theme.accent).Compose(composectx)
 
-                    Text(LocalizedStringKey(stringLiteral = "Version 1.4.0 (build 7) · 2026-11-28"))
+                    Text(LocalizedStringKey(stringLiteral = "Version 1.8.0 (build 20) · 2026-12-21"))
                         .font(Font.system(size = 10.0, weight = Font.Weight.medium, design = Font.Design.monospaced))
                         .foregroundColor(Theme.tertiaryText).Compose(composectx)
 
@@ -869,7 +927,9 @@ EQ はサンプル値を変更するため、オンの間はビットパーフ�
 
 判定は PASSTHROUGH CANDIDATE / RESAMPLED / PROCESSED / UNKNOWN の観測結果です。EQ または AI が動作している間は PROCESSED と表示します。""").Compose(composectx)
 
-                    disclosureSection("5. プライバシー", """音声データを開発者のサーバーへ送信しません。YouTube のストリーミング / 検索、歌詞取得 (LRCLIB / lyrics.ovh) は各サービスの通信です。EQ・AI・再生設定は端末内の SharedPreferences に保存します。""").Compose(composectx)
+                    disclosureSection("5. プライバシー", """音声データを開発者のサーバーへ送信しません。YouTube のストリーミング / 検索、歌詞取得 (LRCLIB / lyrics.ovh) は各サービスの通信です。EQ・AI・再生設定は端末内の SharedPreferences に保存します。
+
+YouTube ログイン Cookie は端末内の暗号化ストレージに保存し、YouTube Music のログイン確認・アカウント依存コンテンツ（高く評価した曲 / アカウントのミックス / パーソナライズフィード）の取得にのみ使用します。未ログイン時はアカウント向けリクエストを送信しません。""").Compose(composectx)
 
                     disclosureSection("6. iOS 版との違い", """iOS 版の EQ はローカルとストリーミングの両方で使えますが、Android 版の DSP / EQ はストリーミング / 圧縮音源が対象です。USB DAC の排他制御や DIRECT USB モードは本アプリの Android 版では廃止しました。""").Compose(composectx)
 

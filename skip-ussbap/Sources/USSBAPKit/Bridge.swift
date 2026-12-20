@@ -100,6 +100,20 @@ open class PlayerBridge {
     open func requestYouTubeLogin() {
     }
 
+    // MARK: YouTube account content
+
+    open func refreshYouTubeAccount(loadMixes: Bool) {
+    }
+
+    open func loadAccountMixes() {
+    }
+
+    open func playLikedMusic() {
+    }
+
+    open func playAccountMix(_ mix: AccountMix) {
+    }
+
     open func downloadYouTube(_ video: YouTubeVideo, autoplay: Bool, playlistID: String?) {
     }
 

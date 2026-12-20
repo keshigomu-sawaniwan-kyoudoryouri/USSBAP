@@ -49,14 +49,33 @@ fun ByteArray.toHex(): String = joinToString(separator = "") { eachByte -> "%02x
 
 fun sha1(str: String): String = MessageDigest.getInstance("SHA-1").digest(str.toByteArray()).toHex()
 
-fun parseCookieString(cookie: String): Map<String, String> =
-    cookie
-        .split("; ")
-        .filter { it.isNotEmpty() }
-        .associate {
-            val (key, value) = it.split("=")
-            key to value
-        }
+fun parseCookieString(cookie: String): Map<String, String> {
+    val result = linkedMapOf<String, String>()
+    cookie.split(';').forEach { part ->
+        val index = part.indexOf('=')
+        if (index <= 0) return@forEach
+        val key = part.substring(0, index).trim()
+        val value = part.substring(index + 1).trim()
+        if (key.isNotEmpty() && value.isNotEmpty()) result[key] = value
+    }
+    return result
+}
+
+/**
+ * Prefer Google's __Secure-3PAPISID cookie for SAPISIDHASH; fall back to SAPISID.
+ * Returns null when no usable auth cookie is present (never makes requests in that state).
+ */
+internal fun selectAccountSapisid(cookie: String?): String? {
+    val cookies = cookie?.takeIf { it.isNotBlank() }?.let(::parseCookieString) ?: return null
+    return cookies["__Secure-3PAPISID"]?.takeIf { it.isNotBlank() }
+        ?: cookies["SAPISID"]?.takeIf { it.isNotBlank() }
+}
+
+/** X-Goog-AuthUser is a small non-negative integer; default to account index 0. */
+internal fun normalizeAuthUser(authUser: String?): String {
+    val value = authUser?.trim().orEmpty()
+    return if (value.matches(Regex("^[0-9]{1,3}$"))) value else "0"
+}
 
 fun String.parseTime(): Int? {
     try {

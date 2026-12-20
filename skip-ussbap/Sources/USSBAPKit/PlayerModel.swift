@@ -32,6 +32,18 @@ public final class PlayerModel: ObservableObject {
     /// Whether personalized requests may use the logged-in cookie (persisted host-side).
     @Published private(set) var recommendUseAccount = false
 
+    // MARK: YouTube account (cookie login)
+    @Published private(set) var isYouTubeLoggedIn = false
+    @Published private(set) var youtubeAccount: YouTubeAccount?
+    @Published private(set) var youtubeAccountWarning: String?
+    @Published private(set) var isCheckingYouTubeAccount = false
+    @Published private(set) var accountMixes: [AccountMix] = []
+    @Published private(set) var isLoadingAccountMixes = false
+    @Published private(set) var accountMixesError: String?
+    @Published private(set) var isLoadingAccountContent = false
+    @Published private(set) var accountContentProgress: String?
+    @Published private(set) var accountContentError: String?
+
     @Published private(set) var downloadList: [DownloadInfo] = []
 
     @Published private(set) var downloadProgress: [String: Double] = [:]
@@ -337,6 +349,41 @@ public final class PlayerModel: ObservableObject {
         sharedPlayerBridge?.requestYouTubeLogin()
     }
 
+    // MARK: YouTube account content
+
+    /// Re-check the stored YouTube Music cookie/account. When [loadMixes] is
+    /// true, the account mix list is also refreshed if the account is valid.
+    func refreshYouTubeAccount(loadMixes: Bool = false) {
+        isCheckingYouTubeAccount = true
+        sharedPlayerBridge?.refreshYouTubeAccount(loadMixes: loadMixes)
+    }
+
+    /// Load the account's mixes from the logged-in home feed.
+    func loadAccountMixes() {
+        guard isYouTubeLoggedIn else { return }
+        isLoadingAccountMixes = true
+        accountMixesError = nil
+        sharedPlayerBridge?.loadAccountMixes()
+    }
+
+    /// Queue-play the logged-in account's Liked Music playlist.
+    func playLikedMusic() {
+        guard isYouTubeLoggedIn, !isLoadingAccountContent else { return }
+        isLoadingAccountContent = true
+        accountContentError = nil
+        accountContentProgress = "高く評価した曲を読み込み中…"
+        sharedPlayerBridge?.playLikedMusic()
+    }
+
+    /// Queue-play one account mix from the personalized home feed.
+    func playAccountMix(_ mix: AccountMix) {
+        guard isYouTubeLoggedIn, !isLoadingAccountContent else { return }
+        isLoadingAccountContent = true
+        accountContentError = nil
+        accountContentProgress = "「\(mix.title)」を読み込み中…"
+        sharedPlayerBridge?.playAccountMix(mix)
+    }
+
     /// Re-fetch an imported YouTube playlist and append new tracks.
     func refreshPlaylist(_ playlist: PlaylistSummary) {
         sharedPlayerBridge?.refreshPlaylist(playlist.id)
@@ -494,6 +541,36 @@ public final class PlayerModel: ObservableObject {
 
     public func didLoadRecommendationUseAccount(_ enabled: Bool) {
         recommendUseAccount = enabled
+    }
+
+    public func didUpdateAccountStatus(loggedIn: Bool, account: YouTubeAccount?, warning: String?) {
+        let changedAccount = youtubeAccount != account
+        isYouTubeLoggedIn = loggedIn
+        youtubeAccount = account
+        youtubeAccountWarning = warning
+        isCheckingYouTubeAccount = false
+        if !loggedIn || changedAccount {
+            accountMixes = []
+            accountMixesError = nil
+            isLoadingAccountMixes = false
+        }
+    }
+
+    public func didUpdateAccountMixes(_ mixes: [AccountMix], error: String?) {
+        accountMixes = mixes
+        accountMixesError = error
+        isLoadingAccountMixes = false
+    }
+
+    public func didBeginAccountMixesLoad() {
+        isLoadingAccountMixes = true
+        accountMixesError = nil
+    }
+
+    public func didUpdateAccountContent(progress: String?, error: String?) {
+        accountContentProgress = progress
+        accountContentError = error
+        isLoadingAccountContent = progress != nil
     }
 
     public func didUpdateDownloadProgress(videoID: String, value: Double?, error: String?) {

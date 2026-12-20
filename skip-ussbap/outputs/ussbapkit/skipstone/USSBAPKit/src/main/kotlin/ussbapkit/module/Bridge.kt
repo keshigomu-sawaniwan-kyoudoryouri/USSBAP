@@ -77,6 +77,16 @@ open class PlayerBridge {
 
     open fun requestYouTubeLogin() = Unit
 
+    // MARK: YouTube account content
+
+    open fun refreshYouTubeAccount(loadMixes: Boolean) = Unit
+
+    open fun loadAccountMixes() = Unit
+
+    open fun playLikedMusic() = Unit
+
+    open fun playAccountMix(mix: AccountMix) = Unit
+
     open fun downloadYouTube(video: YouTubeVideo, autoplay: Boolean, playlistID: String?) = Unit
 
     open fun openInYouTube(track: Track) = Unit
