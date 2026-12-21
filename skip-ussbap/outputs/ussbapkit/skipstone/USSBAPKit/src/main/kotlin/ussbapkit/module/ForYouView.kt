@@ -303,8 +303,8 @@ internal class ForYouView: View, MutableStruct {
                                     } else {
                                         Button(action = { -> player.refreshYouTubeAccount(loadMixes = true) }) { ->
                                             ComposeBuilder { composectx: ComposeContext ->
-                                                Image(systemName = "arrow.clockwise")
-                                                    .font(Font.system(size = 12.0, weight = Font.Weight.bold))
+                                                Image(systemName = "arrow.clockwise.circle")
+                                                    .font(Font.system(size = 14.0, weight = Font.Weight.bold))
                                                     .foregroundColor(Theme.secondaryText).Compose(composectx)
                                                 ComposeResult.ok
                                             }

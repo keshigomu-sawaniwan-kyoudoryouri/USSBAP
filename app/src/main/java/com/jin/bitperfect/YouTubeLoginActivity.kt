@@ -3,6 +3,7 @@ package com.jin.bitperfect
 import android.annotation.SuppressLint
 import android.content.DialogInterface
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.ViewGroup
@@ -26,21 +27,25 @@ import com.jin.bitperfect.innertube.models.AccountInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import org.json.JSONTokener
+import java.util.concurrent.Executors
 
 /**
  * Minimal WebView login screen used to obtain YouTube/Google cookies.
  *
  * Google sometimes refuses embedded-WebView sign-in ("This browser or app may
  * not be secure"). The screen therefore also offers manual cookie paste and
- * always exposes a "save cookies" button. Nothing is saved until we actually
- * see an authenticated cookie or the user presses save.
+ * always exposes a "save cookies" button.
  *
- * After saving, the cookie is checked against the YouTube Music account:
- * account name / @handle / email are shown, and invalid or expired cookies
- * produce an explicit warning. No account request is made while logged out.
+ * Only youtube.com cookies are collected (google.com sign-in cookies such as
+ * accounts.google.com SAPISID must not be mixed into the YouTube cookie
+ * header). A WebView cookie is saved automatically only after it has been
+ * verified against the YouTube Music account; unauthenticated cookies are
+ * never persisted. The manual paste dialog supports raw Cookie headers,
+ * Cookie-Editor / EditThisCookie JSON and Netscape cookies.txt.
  */
 class YouTubeLoginActivity : AppCompatActivity() {
     private lateinit var webView: WebView
@@ -48,9 +53,13 @@ class YouTubeLoginActivity : AppCompatActivity() {
     private val cookieJar = LinkedHashMap<String, String>()
     private var autoSaved = false
     private var statusLocked = false
-    private var capturedPageId: String? = null
-    private var capturedAuthUser: String? = null
+    private var storedCookieVerified = false
+    private var lastAutoCandidate = ""
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val verifyExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "YTAccountVerify").apply { isDaemon = true }
+    }
+    private val verifyDispatcher = verifyExecutor.asCoroutineDispatcher()
 
     private val loginUrl =
         "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F"
@@ -80,6 +89,7 @@ class YouTubeLoginActivity : AppCompatActivity() {
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            @Suppress("DEPRECATION")
             databaseEnabled = true
             loadWithOverviewMode = true
             useWideViewPort = true
@@ -101,7 +111,9 @@ class YouTubeLoginActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): WebResourceResponse? {
                 val host = request?.url?.host.orEmpty()
-                if (host.endsWith("youtube.com") || host.endsWith("google.com") || host.endsWith("googlevideo.com")) {
+                // Keep google.com cookies out: accounts.google.com also sets
+                // SAPISID-like cookies for signed-out login flow sessions.
+                if (isYouTubeHost(host)) {
                     val header = request?.requestHeaders?.entries
                         ?.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }
                         ?.value
@@ -112,13 +124,13 @@ class YouTubeLoginActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                captureCookies(CookieManager.getInstance().getCookie(url ?: ""))
-                captureCookies(CookieManager.getInstance().getCookie("https://www.youtube.com"))
-                captureCookies(CookieManager.getInstance().getCookie("https://accounts.google.com"))
-                val onYouTube = url?.let { runCatching { android.net.Uri.parse(it).host }.getOrNull() }
-                    ?.endsWith("youtube.com") == true
-                if (onYouTube && hasSapisidCookie() && !autoSaved) {
-                    captureSessionOptionsThenSave()
+                val host = url?.let { runCatching { Uri.parse(it).host }.getOrNull() }.orEmpty()
+                if (isYouTubeHost(host)) {
+                    captureCookies(CookieManager.getInstance().getCookie(url ?: ""))
+                    refreshYouTubeCookies()
+                    if (hasSapisidCookie() && !autoSaved) {
+                        maybeAutoVerify()
+                    }
                 }
             }
         }
@@ -134,7 +146,7 @@ class YouTubeLoginActivity : AppCompatActivity() {
         }
         val save = Button(this).apply {
             text = getString(R.string.youtube_login_save)
-            setOnClickListener { saveCookies(auto = false) }
+            setOnClickListener { saveCookiesFromWebView() }
         }
         val manual = Button(this).apply {
             text = getString(R.string.youtube_login_manual)
@@ -158,7 +170,7 @@ class YouTubeLoginActivity : AppCompatActivity() {
         // Existing stored cookies: show the account check result without
         // sending any request if no usable auth cookie is present.
         if (YtStreamHelper.hasCookies()) {
-            verifySavedAccount(closeOnSuccess = false)
+            verifySavedAccount()
         } else {
             statusView.text = getString(R.string.youtube_login_status_logged_out)
             mainHandlerNotify(false, null, null)
@@ -170,6 +182,9 @@ class YouTubeLoginActivity : AppCompatActivity() {
             }
         })
     }
+
+    private fun isYouTubeHost(host: String): Boolean =
+        host == "youtube.com" || host.endsWith(".youtube.com")
 
     private fun captureCookies(raw: String?) {
         if (raw.isNullOrBlank()) return
@@ -190,6 +205,21 @@ class YouTubeLoginActivity : AppCompatActivity() {
         if (changed) runOnUiThread { updateStatus() }
     }
 
+    private fun refreshYouTubeCookies() {
+        val manager = CookieManager.getInstance()
+        captureCookies(manager.getCookie("https://www.youtube.com/"))
+        captureCookies(manager.getCookie("https://music.youtube.com/"))
+        val current = webView.url
+        if (current != null) {
+            val host = runCatching { Uri.parse(current).host }.getOrNull().orEmpty()
+            if (isYouTubeHost(host)) captureCookies(manager.getCookie(current))
+        }
+    }
+
+    private fun currentCookieHeader(): String = synchronized(cookieJar) {
+        cookieJar.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
     private fun hasAuthCookie(): Boolean = synchronized(cookieJar) {
         listOf(
             "SAPISID", "__Secure-3PAPISID", "__Secure-3PSID", "__Secure-1PSID",
@@ -197,7 +227,7 @@ class YouTubeLoginActivity : AppCompatActivity() {
         ).any { cookieJar.containsKey(it) }
     }
 
-    /** Auth-cookie check used for automatic saving on YouTube pages. */
+    /** Auth-cookie check used for automatic verification on YouTube pages. */
     private fun hasSapisidCookie(): Boolean = synchronized(cookieJar) {
         !cookieJar["SAPISID"].isNullOrBlank() || !cookieJar["__Secure-3PAPISID"].isNullOrBlank()
     }
@@ -214,79 +244,42 @@ class YouTubeLoginActivity : AppCompatActivity() {
     }
 
     /**
-     * Read the brand-account page id and session index that YouTube's web
-     * client uses (X-Goog-PageId / X-Goog-AuthUser). Falls back to defaults
-     * when the page has no ytcfg, then saves the captured cookies once.
+     * Run account verification with a candidate cookie on the dedicated
+     * verifier thread, restoring the persisted InnerTube session afterward.
+     * The candidate is only written to storage by the caller after success.
      */
-    private fun captureSessionOptionsThenSave() {
-        if (autoSaved) return
-        autoSaved = true
-        val script = "(function(){try{var c=window.ytcfg;if(!c||!c.get)return '';" +
-            "var p=c.get('DELEGATED_SESSION_ID');var a=c.get('SESSION_INDEX');" +
-            "return (p==null?'':String(p))+'|'+(a==null?'':String(a));}catch(e){return '';}})()"
-        webView.evaluateJavascript(script) { raw ->
-            runCatching {
-                val decoded = org.json.JSONTokener(raw ?: "null").nextValue() as? String ?: ""
-                val parts = decoded.split('|', limit = 2)
-                capturedPageId = parts.getOrNull(0)?.trim()?.takeIf { it.matches(Regex("^[0-9]{1,32}$")) }
-                capturedAuthUser = parts.getOrNull(1)?.trim()?.takeIf { it.matches(Regex("^[0-9]{1,3}$")) }
-            }
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                saveCookies(auto = true)
-            }
-        }
-    }
-
-    private fun saveCookies(auto: Boolean) {
-        val value = synchronized(cookieJar) {
-            cookieJar.entries.joinToString("; ") { "${it.key}=${it.value}" }
-        }
-        val count = synchronized(cookieJar) { cookieJar.size }
-        if (value.isBlank()) {
-            if (!auto) Toast.makeText(this, getString(R.string.youtube_cookie_empty), Toast.LENGTH_LONG).show()
-            return
-        }
-        statusLocked = true
-        try {
-            if (auto) {
-                YtStreamHelper.setAccountSessionOptions(this, capturedPageId, capturedAuthUser)
-            }
-            YtStreamHelper.setCookies(this, value)
-            val message = getString(R.string.youtube_cookie_saved) + " (" + count + ")"
-            if (!auto) Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-            verifySavedAccount(closeOnSuccess = !auto)
+    private suspend fun verifyTemporary(cookie: String, pageId: String?, authUser: String?): Result<AccountInfo> {
+        return try {
+            YouTube.setAccountSession(cookie, pageId, authUser)
+            val result = YouTube.accountInfo()
+            result
         } catch (t: Throwable) {
-            statusLocked = false
-            Toast.makeText(this, t.message ?: getString(R.string.youtube_cookie_empty), Toast.LENGTH_LONG).show()
+            Result.failure(t)
+        } finally {
+            YtStreamHelper.syncInnerTubeSession()
         }
     }
 
-    /** Verify the stored cookie against YouTube Music; never request when logged out. */
-    private fun verifySavedAccount(closeOnSuccess: Boolean) {
-        statusLocked = true
-        if (!YtStreamHelper.hasCookies()) {
-            statusView.text = getString(R.string.youtube_login_status_logged_out)
-            mainHandlerNotify(false, null, null)
-            return
-        }
-        if (!YtStreamHelper.hasAccountSession()) {
-            val warning = getString(R.string.youtube_login_status_invalid)
-            showInvalidCookie(warning)
-            mainHandlerNotify(false, null, warning)
-            return
-        }
-        statusView.text = getString(R.string.youtube_login_status_checking)
-        scope.launch {
-            val result = withContext(Dispatchers.IO) { YouTube.accountInfo() }
+    /** Validate the candidate and persist it only when YouTube Music confirms the account. */
+    private fun verifyAndPersist(
+        cookie: String,
+        pageId: String?,
+        authUser: String?,
+        closeOnSuccess: Boolean,
+        onFailure: (Throwable) -> Unit,
+    ) {
+        scope.launch(verifyDispatcher) {
+            val result = verifyTemporary(cookie, pageId, authUser)
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 result.fold(
                     onSuccess = { account ->
-                        statusView.text = getString(
-                            R.string.youtube_login_status_verified,
-                            formatAccount(account),
-                        )
+                        YtStreamHelper.setAccountSessionOptions(this@YouTubeLoginActivity, pageId, authUser)
+                        YtStreamHelper.setCookies(this@YouTubeLoginActivity, cookie)
+                        autoSaved = true
+                        statusLocked = true
+                        storedCookieVerified = true
+                        statusView.text = getString(R.string.youtube_login_status_verified, formatAccount(account))
                         mainHandlerNotify(true, account, null)
                         if (closeOnSuccess) {
                             Toast.makeText(
@@ -297,25 +290,145 @@ class YouTubeLoginActivity : AppCompatActivity() {
                             finish()
                         }
                     },
-                    onFailure = { error ->
-                        val message = error.message?.takeIf { it.isNotBlank() }
-                        val warning = getString(R.string.youtube_login_status_invalid) +
-                            if (message != null) " ($message)" else ""
-                        showInvalidCookie(warning)
-                        mainHandlerNotify(false, null, warning)
-                    }
+                    onFailure = { error -> onFailure(error) },
                 )
             }
         }
     }
 
-    private fun mainHandlerNotify(loggedIn: Boolean, account: AccountInfo?, warning: String?) {
-        runCatching { USSBAPPlayerBridge.get(applicationContext).notifyAccountStatus(loggedIn, account, warning) }
+    private fun invalidWarning(error: Throwable?): String {
+        val detail = error?.message?.takeIf { it.isNotBlank() }
+        return getString(R.string.youtube_login_status_invalid) +
+            if (detail != null) " ($detail)" else ""
     }
 
-    private fun showInvalidCookie(message: String) {
+    /** Read the stored cookie's account info; never request without an auth cookie. */
+    private fun verifySavedAccount() {
+        statusLocked = true
+        if (!YtStreamHelper.hasCookies()) {
+            statusView.text = getString(R.string.youtube_login_status_logged_out)
+            mainHandlerNotify(false, null, null)
+            return
+        }
+        val cookie = YtStreamHelper.cookies
+        val pageId = YtStreamHelper.delegatedPageId.ifEmpty { null }
+        val authUser = YtStreamHelper.authUser
+        if (!YtStreamHelper.hasAccountSession()) {
+            val warning = getString(R.string.youtube_login_status_invalid)
+            showInvalidCookie(warning, toast = false)
+            mainHandlerNotify(false, null, warning)
+            return
+        }
+        statusView.text = getString(R.string.youtube_login_status_checking)
+        scope.launch(verifyDispatcher) {
+            val result = verifyTemporary(cookie, pageId, authUser)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.fold(
+                    onSuccess = { account ->
+                        storedCookieVerified = true
+                        statusView.text = getString(R.string.youtube_login_status_verified, formatAccount(account))
+                        mainHandlerNotify(true, account, null)
+                    },
+                    onFailure = { error ->
+                        val warning = invalidWarning(error)
+                        showInvalidCookie(warning, toast = false)
+                        mainHandlerNotify(false, null, warning)
+                    },
+                )
+            }
+        }
+    }
+
+    /**
+     * After the WebView reaches a YouTube page, verify a newly changed auth
+     * cookie before saving it. Unsigned/blocked login pages are left alone.
+     */
+    private fun maybeAutoVerify() {
+        val candidate = currentCookieHeader()
+        if (candidate.isBlank() || !hasSapisidCookie() || autoSaved) return
+        if (candidate == YtStreamHelper.cookies) {
+            // This exact cookie was already checked when the screen opened.
+            if (storedCookieVerified) autoSaved = true
+            return
+        }
+        if (candidate == lastAutoCandidate) return
+        lastAutoCandidate = candidate
+        captureSessionOptions { pageId, authUser ->
+            if (isFinishing || isDestroyed) return@captureSessionOptions
+            if (candidate != currentCookieHeader()) {
+                lastAutoCandidate = ""
+                runCatching { maybeAutoVerify() }
+                return@captureSessionOptions
+            }
+            if (!statusLocked) statusView.text = getString(R.string.youtube_login_status_checking)
+            verifyAndPersist(candidate, pageId, authUser, closeOnSuccess = false) { _ ->
+                // Do not save an unverified WebView cookie and do not show a
+                // scary "expired" warning while the user is still on Google's
+                // sign-in pages; wait for a real login cookie instead.
+                if (!storedCookieVerified && !statusLocked) {
+                    statusView.text = getString(R.string.youtube_login_hint)
+                }
+            }
+        }
+    }
+
+    /**
+     * Read brand-account page id / session index from the YouTube page's
+     * ytcfg (X-Goog-PageId / X-Goog-AuthUser). Calls back with nulls when the
+     * current page is not a YouTube page or has no ytcfg.
+     */
+    private fun captureSessionOptions(callback: (String?, String?) -> Unit) {
+        val current = webView.url
+        val host = current?.let { runCatching { Uri.parse(it).host }.getOrNull() }.orEmpty()
+        if (!isYouTubeHost(host)) {
+            callback(null, null)
+            return
+        }
+        val script = "(function(){try{var c=window.ytcfg;if(!c||!c.get)return '';" +
+            "var p=c.get('DELEGATED_SESSION_ID');var a=c.get('SESSION_INDEX');" +
+            "return (p==null?'':String(p))+'|'+(a==null?'':String(a));}catch(e){return '';}})()"
+        webView.evaluateJavascript(script) { raw ->
+            var pageId: String? = null
+            var authUser: String? = null
+            runCatching {
+                val decoded = JSONTokener(raw ?: "null").nextValue() as? String ?: ""
+                val parts = decoded.split('|', limit = 2)
+                pageId = parts.getOrNull(0)?.trim()?.takeIf { it.matches(Regex("^[0-9]{1,32}$")) }
+                authUser = parts.getOrNull(1)?.trim()?.takeIf { it.matches(Regex("^[0-9]{1,3}$")) }
+            }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) callback(pageId, authUser)
+            }
+        }
+    }
+
+    /** Explicit save button for the current WebView's YouTube cookies. */
+    private fun saveCookiesFromWebView() {
+        refreshYouTubeCookies()
+        val candidate = currentCookieHeader()
+        if (candidate.isBlank() || !hasSapisidCookie()) {
+            Toast.makeText(this, getString(R.string.youtube_cookie_empty), Toast.LENGTH_LONG).show()
+            return
+        }
+        statusLocked = true
+        statusView.text = getString(R.string.youtube_login_status_checking)
+        captureSessionOptions { pageId, authUser ->
+            if (isFinishing || isDestroyed) return@captureSessionOptions
+            verifyAndPersist(candidate, pageId, authUser, closeOnSuccess = true) { error ->
+                showInvalidCookie(invalidWarning(error))
+            }
+        }
+    }
+
+    private fun showInvalidCookie(message: String, toast: Boolean = true) {
+        statusLocked = true
         statusView.text = message
-        Toast.makeText(this, getString(R.string.youtube_login_status_invalid), Toast.LENGTH_LONG).show()
+        if (toast) Toast.makeText(this, getString(R.string.youtube_login_status_invalid), Toast.LENGTH_LONG).show()
+    }
+
+    private fun mainHandlerNotify(loggedIn: Boolean, account: AccountInfo?, warning: String?) {
+        runCatching { USSBAPPlayerBridge.get(applicationContext).notifyAccountStatus(loggedIn, account, warning) }
     }
 
     private fun formatAccount(account: AccountInfo): String {
@@ -377,27 +490,23 @@ class YouTubeLoginActivity : AppCompatActivity() {
                     Toast.makeText(this, getString(R.string.youtube_cookie_empty), Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
-                try {
-                    val parsed = CookieImport.parse(raw)
-                    YtStreamHelper.setAccountSessionOptions(
-                        this,
-                        pageIdInput.text?.toString()?.trim(),
-                        authUserInput.text?.toString()?.trim(),
-                    )
-                    YtStreamHelper.setCookies(this, parsed.cookieHeader)
+                val parsed = try {
+                    CookieImport.parse(raw)
+                } catch (e: CookieImport.CookieImportException) {
+                    Toast.makeText(this, e.message ?: getString(R.string.youtube_login_status_invalid), Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val pageId = pageIdInput.text?.toString()?.trim()
+                    ?.takeIf { it.matches(Regex("^[0-9]{1,32}$")) }
+                val authUser = authUserInput.text?.toString()?.trim()
+                    ?.takeIf { it.matches(Regex("^[0-9]{1,3}$")) }
+                statusLocked = true
+                statusView.text = getString(R.string.youtube_login_status_checking)
+                verifyAndPersist(parsed.cookieHeader, pageId, authUser, closeOnSuccess = true) { error ->
                     val expired = if (parsed.expiredSkipped > 0) {
                         getString(R.string.youtube_login_paste_expired_skipped, parsed.expiredSkipped)
                     } else ""
-                    Toast.makeText(
-                        this,
-                        getString(R.string.youtube_login_paste_saved, parsed.cookies.size) + expired,
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    verifySavedAccount(closeOnSuccess = true)
-                } catch (e: CookieImport.CookieImportException) {
-                    Toast.makeText(this, e.message ?: getString(R.string.youtube_login_status_invalid), Toast.LENGTH_LONG).show()
-                } catch (t: Throwable) {
-                    Toast.makeText(this, t.message ?: getString(R.string.youtube_cookie_empty), Toast.LENGTH_LONG).show()
+                    showInvalidCookie(invalidWarning(error) + expired)
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -406,6 +515,8 @@ class YouTubeLoginActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         scope.cancel()
+        runCatching { verifyDispatcher.close() }
+        verifyExecutor.shutdownNow()
         try {
             webView.stopLoading()
             webView.destroy()

@@ -1254,36 +1254,42 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             val playlistId = pl.id
             val name = pl.name
             YtStreamHelper.fetchPlaylist(pl.sourceID, onSuccess = { info ->
-                mainHandler.post {
-                    val existing = synchronized(playlists) { playlists.firstOrNull { it.id == playlistId } }
-                    if (existing == null) return@post
-                    val known = existing.songs.map { it.videoIdOrNull() ?: it.contentUri.toString() }.toHashSet()
-                    var added = 0
-                    for (entry in info.entries) {
-                        // Prefer the official song version over the MV row.
-                        val song = YtStreamHelper.resolveSongVersionBlocking(entry.videoId, entry.title, entry.artist) ?: entry
-                        val uriText = "https://www.youtube.com/watch?v=${song.videoId}"
-                        if (!known.add(uriText)) continue
-                        existing.songs.add(
-                            MusicItem(
-                                id = song.videoId.hashCode().toLong(),
-                                title = song.title,
-                                artist = song.artist,
-                                album = name,
-                                trackNumber = 0,
-                                duration = song.durationSeconds * 1000L,
-                                contentUri = uriText.toUri(),
-                                albumArtUri = song.thumbnailUrl.takeIf { it.isNotBlank() }?.toUri(),
-                                format = "YT_STREAM"
+                // Song-version resolution performs network searches and must
+                // stay off the main thread. Cache hits (including misses) make
+                // repeat refreshes cheap.
+                bgExecutor.execute {
+                    val resolved = info.entries.map { entry ->
+                        YtStreamHelper.resolveSongVersionBlocking(entry.videoId, entry.title, entry.artist) ?: entry
+                    }
+                    mainHandler.post {
+                        val existing = synchronized(playlists) { playlists.firstOrNull { it.id == playlistId } }
+                        if (existing == null) return@post
+                        val known = existing.songs.map { it.videoIdOrNull() ?: it.contentUri.toString() }.toHashSet()
+                        var added = 0
+                        for (song in resolved) {
+                            val uriText = "https://www.youtube.com/watch?v=${song.videoId}"
+                            if (!known.add(uriText)) continue
+                            existing.songs.add(
+                                MusicItem(
+                                    id = song.videoId.hashCode().toLong(),
+                                    title = song.title,
+                                    artist = song.artist,
+                                    album = name,
+                                    trackNumber = 0,
+                                    duration = song.durationSeconds * 1000L,
+                                    contentUri = uriText.toUri(),
+                                    albumArtUri = song.thumbnailUrl.takeIf { it.isNotBlank() }?.toUri(),
+                                    format = "YT_STREAM"
+                                )
                             )
-                        )
-                        added++
+                            added++
+                        }
+                        if (added > 0) {
+                            savePlaylists()
+                            pushPlaylists()
+                        }
+                        toast(if (added > 0) "${added}曲を追加しました" else "更新はありません")
                     }
-                    if (added > 0) {
-                        savePlaylists()
-                        pushPlaylists()
-                    }
-                    toast(if (added > 0) "${added}曲を追加しました" else "更新はありません")
                 }
             }, onError = { msg ->
                 mainHandler.post { toast("更新失敗: $msg") }

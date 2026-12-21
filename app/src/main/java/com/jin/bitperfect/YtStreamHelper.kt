@@ -191,7 +191,7 @@ object YtStreamHelper {
      * Push (or clear) the stored YouTube session inside the InnerTube module.
      * Never logs the cookie value itself - callers only see booleans.
      */
-    private fun syncInnerTubeSession() {
+    fun syncInnerTubeSession() {
         runCatching {
             if (hasCookies()) {
                 InnerTubeYouTube.setAccountSession(cookies, delegatedPageId.ifEmpty { null }, authUser)
@@ -598,8 +598,14 @@ else:
         }.apply { name = "YtBrowse"; start() }
     }
 
-    /** Song-version resolve cache; keeps nulls so failures are not retried. */
-    private val songResolveCache = ConcurrentHashMap<String, YtPlaylistEntry?>()
+    /**
+     * Song-version resolve cache. ConcurrentHashMap cannot hold null values,
+     * so misses are cached with a sentinel entry to avoid retrying them.
+     */
+    private val noSongVersion = YtPlaylistEntry(
+        videoId = "", title = "", artist = "", durationSeconds = 0L, thumbnailUrl = ""
+    )
+    private val songResolveCache = ConcurrentHashMap<String, YtPlaylistEntry>()
 
     /**
      * Resolve the YouTube Music "song" version (official audio, square album
@@ -610,7 +616,8 @@ else:
     fun resolveSongVersionBlocking(videoId: String, title: String, artist: String): YtPlaylistEntry? {
         if (videoId.isBlank() || title.isBlank()) return null
         val cacheKey = "$videoId|$title"
-        if (songResolveCache.containsKey(cacheKey)) return songResolveCache[cacheKey]
+        val cached = songResolveCache[cacheKey]
+        if (cached != null) return cached.takeUnless { it === noSongVersion }
         val found = try {
             val body = JSONObject().apply {
                 put("context", musicContext())
@@ -652,7 +659,7 @@ else:
             AppLogger.w("YT_SONG", "song resolve failed for $videoId", t)
             null
         }
-        songResolveCache[cacheKey] = found
+        songResolveCache[cacheKey] = found ?: noSongVersion
         return found
     }
 

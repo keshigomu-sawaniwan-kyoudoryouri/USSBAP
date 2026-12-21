@@ -23,6 +23,7 @@ import com.jin.bitperfect.innertube.models.getContinuation
 import com.jin.bitperfect.innertube.models.getItems
 import com.jin.bitperfect.innertube.models.oddElements
 import com.jin.bitperfect.innertube.models.response.AccountMenuResponse
+import com.jin.bitperfect.innertube.models.response.AccountsListResponse
 import com.jin.bitperfect.innertube.models.response.BrowseResponse
 import com.jin.bitperfect.innertube.models.response.CreatePlaylistResponse
 import com.jin.bitperfect.innertube.models.response.GetQueueResponse
@@ -1050,8 +1051,24 @@ object YouTube {
             ?.openPopupAction?.popup?.multiPageMenuRenderer
             ?.header?.activeAccountHeaderRenderer
             ?: error("YouTubeアカウントを確認できませんでした（Cookieが無効または期限切れの可能性があります）")
-        active.toAccountInfo()
+        val info = active.toAccountInfo()
             ?: error("YouTubeアカウントを確認できませんでした（Cookieが無効または期限切れの可能性があります）")
+        if (!info.email.isNullOrBlank()) return@runCatching info
+        // account_menu may omit email; accounts_list carries it in the
+        // Google account header. Failure here must not fail login validation.
+        val email = runCatching {
+            val list = innerTube.accountsList(WEB_REMIX).body<AccountsListResponse>()
+            list.actions.orEmpty().firstNotNullOfOrNull { action ->
+                action.getMultiPageMenuAction?.menu?.multiPageMenuRenderer?.sections.orEmpty()
+                    .firstNotNullOfOrNull { section ->
+                        section.accountSectionListRenderer?.header
+                            ?.googleAccountHeaderRenderer?.email
+                            ?.runs?.firstOrNull()?.text
+                            ?.takeIf { it.isNotBlank() }
+                    }
+            }
+        }.getOrNull()
+        if (email != null) info.copy(email = email) else info
     }
 
     @JvmInline

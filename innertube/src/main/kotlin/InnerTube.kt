@@ -363,6 +363,13 @@ class InnerTube {
         }
     }
 
+    suspend fun accountsList(client: YouTubeClient) = withRetry {
+        httpClient.post("account/accounts_list") {
+            ytClient(client, setLogin = true)
+            setBody(AccountMenuBody(client.toContext(locale, visitorData, dataSyncId)))
+        }
+    }
+
     suspend fun likeVideo(
         client: YouTubeClient,
         videoId: String,

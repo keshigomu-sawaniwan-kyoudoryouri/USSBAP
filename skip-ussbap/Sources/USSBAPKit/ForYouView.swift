@@ -224,8 +224,8 @@ struct ForYouView: View {
                             .tint(Theme.accent)
                     } else {
                         Button(action: { player.refreshYouTubeAccount(loadMixes: true) }) {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 12, weight: .bold))
+                            Image(systemName: "arrow.clockwise.circle")
+                                .font(.system(size: 14, weight: .bold))
                                 .foregroundColor(Theme.secondaryText)
                         }
                         .buttonStyle(.plain)
