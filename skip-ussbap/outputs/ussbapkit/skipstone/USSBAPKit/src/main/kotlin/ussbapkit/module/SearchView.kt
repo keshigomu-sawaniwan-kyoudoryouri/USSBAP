@@ -131,12 +131,7 @@ internal class SearchView: View {
     override fun body(): View {
         return ComposeBuilder { composectx: ComposeContext ->
             if (showForYou) {
-                ScrollView(showsIndicators = false) { ->
-                    ComposeBuilder { composectx: ComposeContext ->
-                        ForYouView(player = player, onClose = { -> showForYou = false }).Compose(composectx)
-                        ComposeResult.ok
-                    }
-                }.Compose(composectx)
+                ForYouView(player = player, onClose = { -> showForYou = false }).Compose(composectx)
             } else {
                 searchContent.Compose(composectx)
             }
@@ -343,8 +338,6 @@ internal class SearchView: View {
         get() {
             return VStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    youtubeNotice.Compose(composectx)
-
                     HStack(alignment = VerticalAlignment.firstTextBaseline) { ->
                         ComposeBuilder { composectx: ComposeContext ->
                             Text(if (trimmed.isEmpty) "あなたへのおすすめ" else "検索結果")
@@ -381,49 +374,6 @@ internal class SearchView: View {
                     if (results.isEmpty) {
                         emptyState.Compose(composectx)
                     }
-                    ComposeResult.ok
-                }
-            }
-        }
-
-    private val youtubeNotice: View
-        get() {
-            return ShellCard(padding = 12.0) { ->
-                ComposeBuilder { composectx: ComposeContext ->
-                    HStack(alignment = VerticalAlignment.top, spacing = 10.0) { ->
-                        ComposeBuilder { composectx: ComposeContext ->
-                            Image(systemName = "play.rectangle.fill")
-                                .font(Font.system(size = 20.0))
-                                .foregroundColor(Theme.alert)
-                                .padding(Edge.Set.top, 1.0).Compose(composectx)
-
-                            VStack(alignment = HorizontalAlignment.leading, spacing = 4.0) { ->
-                                ComposeBuilder { composectx: ComposeContext ->
-                                    HStack(spacing = 6.0) { ->
-                                        ComposeBuilder { composectx: ComposeContext ->
-                                            Text(LocalizedStringKey(stringLiteral = "YOUTUBE SEARCH"))
-                                                .font(Font.system(size = 11.0, weight = Font.Weight.bold, design = Font.Design.monospaced))
-                                                .tracking(0.8)
-                                                .foregroundColor(Color.white).Compose(composectx)
-                                            Text(LocalizedStringKey(stringLiteral = "BETA"))
-                                                .font(Font.system(size = 8.0, weight = Font.Weight.heavy, design = Font.Design.monospaced))
-                                                .foregroundColor(Theme.alert)
-                                                .padding(Edge.Set.horizontal, 5.0)
-                                                .padding(Edge.Set.vertical, 2.0)
-                                                .overlay(Capsule().stroke(Theme.alert.opacity(0.5), lineWidth = 1.0)).Compose(composectx)
-                                            ComposeResult.ok
-                                        }
-                                    }.Compose(composectx)
-                                    Text(LocalizedStringKey(stringLiteral = "上のタブを YouTube に切り替えると、動画を検索してそのまま再生できます。ダウンロードは各曲の「ダウンロード」から。非公式の経路なので、予告なく使えなくなることがあります。"))
-                                        .font(Font.system(size = 11.0))
-                                        .foregroundColor(Theme.secondaryText)
-                                        .fixedSize(horizontal = false, vertical = true).Compose(composectx)
-                                    ComposeResult.ok
-                                }
-                            }.Compose(composectx)
-                            ComposeResult.ok
-                        }
-                    }.Compose(composectx)
                     ComposeResult.ok
                 }
             }

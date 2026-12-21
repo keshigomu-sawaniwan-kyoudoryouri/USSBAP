@@ -36,10 +36,12 @@ struct ForYouView: View {
     }
 
     var body: some View {
-        // Plain VStack for the chrome (a dozen light elements). The result
-        // cards below stay in their own LazyVStack - nesting one lazy
-        // container inside another renders nothing on the Compose backend.
-        VStack(alignment: .leading, spacing: 10) {
+        // One ScrollView + top-level LazyVStack owns the vertical scroll for
+        // the entire screen. A nested results-only LazyVStack used to take
+        // over scrolling from the outer ScrollView, leaving the account card
+        // fixed and the generated results unreachable below it.
+        ScrollView(showsIndicators: false) {
+            LazyVStack(alignment: .leading, spacing: 10) {
             // Header: back button on the left (same pattern as the library
             // drill-down), reload on the right.
             HStack(spacing: 10) {
@@ -133,7 +135,7 @@ struct ForYouView: View {
 
             if !player.isYouTubeLoggedIn {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("YouTubeにログインすると、アカウントのミックスや高く評価した曲、Googleのパーソナライズフィードを利用できます。")
+                    Text("YouTubeにログインすると、アカウントのライブラリや高く評価した曲、Googleのパーソナライズフィードを利用できます。")
                         .font(.system(size: 10))
                         .foregroundColor(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -175,13 +177,10 @@ struct ForYouView: View {
                 }
                 .padding(.top, 4)
 
-                // LazyVStack: only visible cards are composed. A plain
-                // VStack here composed all 40 cards at once and made the
-                // screen unusably heavy.
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    ForEach(player.recommendResults) { video in
-                        recommendCard(video)
-                    }
+                // Rendered directly in the top-level LazyVStack so off-screen
+                // cards stay lazy and the whole screen scrolls as one list.
+                ForEach(player.recommendResults) { video in
+                    recommendCard(video)
                 }
             } else if !player.isGeneratingRecommendations,
                       player.recommendError == nil {
@@ -190,9 +189,10 @@ struct ForYouView: View {
                     .foregroundColor(Theme.tertiaryText)
                     .padding(.top, 6)
             }
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
         }
-        .padding(.horizontal, 14)
-        .padding(.bottom, 10)
         .onAppear {
             player.refreshYouTubeAccount(loadMixes: true)
         }
@@ -265,6 +265,11 @@ struct ForYouView: View {
                 .buttonStyle(.plain)
                 .disabled(player.isLoadingAccountContent)
 
+                compactButton(player.isSavingLikedMusic ? "保存中…" : "高く評価した曲をプレイリストに保存") {
+                    player.saveLikedMusicPlaylist()
+                }
+                .disabled(player.isSavingLikedMusic)
+
                 if let progress = player.accountContentProgress {
                     HStack(spacing: 7) {
                         ProgressView()
@@ -290,7 +295,7 @@ struct ForYouView: View {
 
     private var accountMixesSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("アカウントのミックス")
+            Text("アカウントのライブラリ（プレイリスト / アルバム）")
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .foregroundColor(Theme.tertiaryText)
                 .padding(.top, 2)
@@ -299,7 +304,7 @@ struct ForYouView: View {
                 HStack(spacing: 7) {
                     ProgressView()
                         .tint(Theme.accent)
-                    Text("ミックスを読み込み中…")
+                    Text("ライブラリを読み込み中…")
                         .font(.system(size: 10))
                         .foregroundColor(Theme.secondaryText)
                 }
@@ -310,7 +315,7 @@ struct ForYouView: View {
                     .font(.system(size: 10))
                     .foregroundColor(Theme.alert)
                     .fixedSize(horizontal: false, vertical: true)
-                compactButton("ミックスを再読み込み") {
+                compactButton("ライブラリを再読み込み") {
                     player.loadAccountMixes()
                 }
             }
@@ -341,7 +346,7 @@ struct ForYouView: View {
                     .disabled(player.isLoadingAccountContent)
                 }
             } else if !player.isLoadingAccountMixes && player.accountMixesError == nil && !player.isCheckingYouTubeAccount {
-                compactButton("ミックスを取得") {
+                compactButton("ライブラリを取得") {
                     player.loadAccountMixes()
                 }
             }

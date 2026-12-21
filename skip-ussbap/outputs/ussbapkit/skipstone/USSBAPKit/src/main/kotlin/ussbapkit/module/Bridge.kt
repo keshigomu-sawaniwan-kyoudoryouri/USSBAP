@@ -87,6 +87,8 @@ open class PlayerBridge {
 
     open fun playAccountMix(mix: AccountMix) = Unit
 
+    open fun saveLikedMusicPlaylist() = Unit
+
     open fun downloadYouTube(video: YouTubeVideo, autoplay: Boolean, playlistID: String?) = Unit
 
     open fun openInYouTube(track: Track) = Unit

@@ -43,6 +43,7 @@ public final class PlayerModel: ObservableObject {
     @Published private(set) var isLoadingAccountContent = false
     @Published private(set) var accountContentProgress: String?
     @Published private(set) var accountContentError: String?
+    @Published private(set) var isSavingLikedMusic = false
 
     @Published private(set) var downloadList: [DownloadInfo] = []
 
@@ -375,6 +376,13 @@ public final class PlayerModel: ObservableObject {
         sharedPlayerBridge?.playLikedMusic()
     }
 
+    /// Fetch the logged-in account's Liked Music and save it as a local playlist.
+    func saveLikedMusicPlaylist() {
+        guard isYouTubeLoggedIn, !isSavingLikedMusic else { return }
+        isSavingLikedMusic = true
+        sharedPlayerBridge?.saveLikedMusicPlaylist()
+    }
+
     /// Queue-play one account mix from the personalized home feed.
     func playAccountMix(_ mix: AccountMix) {
         guard isYouTubeLoggedIn, !isLoadingAccountContent else { return }
@@ -553,6 +561,7 @@ public final class PlayerModel: ObservableObject {
             accountMixes = []
             accountMixesError = nil
             isLoadingAccountMixes = false
+            isSavingLikedMusic = false
         }
     }
 
@@ -571,6 +580,10 @@ public final class PlayerModel: ObservableObject {
         accountContentProgress = progress
         accountContentError = error
         isLoadingAccountContent = progress != nil
+    }
+
+    public func didUpdateLikedMusicSave(_ saving: Bool) {
+        isSavingLikedMusic = saving
     }
 
     public func didUpdateDownloadProgress(videoID: String, value: Double?, error: String?) {

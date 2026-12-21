@@ -46,9 +46,7 @@ struct SearchView: View {
 
     var body: some View {
         if showForYou {
-            ScrollView(showsIndicators: false) {
-                ForYouView(player: player, onClose: { showForYou = false })
-            }
+            ForYouView(player: player, onClose: { showForYou = false })
         } else {
             searchContent
         }
@@ -190,8 +188,6 @@ struct SearchView: View {
 
     private var localSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            youtubeNotice
-
             HStack(alignment: .firstTextBaseline) {
                 Text(trimmed.isEmpty ? "あなたへのおすすめ" : "検索結果")
                     .font(.system(size: 17, weight: .bold))
@@ -216,36 +212,6 @@ struct SearchView: View {
 
             if results.isEmpty {
                 emptyState
-            }
-        }
-    }
-
-    private var youtubeNotice: some View {
-        ShellCard(padding: 12) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "play.rectangle.fill")
-                    .font(.system(size: 20))
-                    .foregroundColor(Theme.alert)
-                    .padding(.top, 1)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text("YOUTUBE SEARCH")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .tracking(0.8)
-                            .foregroundColor(.white)
-                        Text("BETA")
-                            .font(.system(size: 8, weight: .heavy, design: .monospaced))
-                            .foregroundColor(Theme.alert)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .overlay(Capsule().stroke(Theme.alert.opacity(0.5), lineWidth: 1))
-                    }
-                    Text("上のタブを YouTube に切り替えると、動画を検索してそのまま再生できます。ダウンロードは各曲の「ダウンロード」から。非公式の経路なので、予告なく使えなくなることがあります。")
-                        .font(.system(size: 11))
-                        .foregroundColor(Theme.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
         }
     }

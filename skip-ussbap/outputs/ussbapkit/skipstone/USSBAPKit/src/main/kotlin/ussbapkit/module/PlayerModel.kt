@@ -238,6 +238,13 @@ class PlayerModel: ObservableObject {
             _accountContentError.wrappedValue = newValue
         }
     internal var _accountContentError: skip.model.Published<String?> = skip.model.Published(null)
+    internal var isSavingLikedMusic: Boolean
+        get() = _isSavingLikedMusic.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _isSavingLikedMusic.wrappedValue = newValue
+        }
+    internal var _isSavingLikedMusic: skip.model.Published<Boolean> = skip.model.Published(false)
 
     internal var downloadList: Array<DownloadInfo>
         get() = _downloadList.wrappedValue.sref({ this.downloadList = it })
@@ -752,6 +759,15 @@ class PlayerModel: ObservableObject {
         sharedPlayerBridge?.playLikedMusic()
     }
 
+    /// Fetch the logged-in account's Liked Music and save it as a local playlist.
+    internal fun saveLikedMusicPlaylist() {
+        if (!isYouTubeLoggedIn || isSavingLikedMusic) {
+            return
+        }
+        isSavingLikedMusic = true
+        sharedPlayerBridge?.saveLikedMusicPlaylist()
+    }
+
     /// Queue-play one account mix from the personalized home feed.
     internal fun playAccountMix(mix: AccountMix) {
         if (!isYouTubeLoggedIn || isLoadingAccountContent) {
@@ -956,6 +972,7 @@ class PlayerModel: ObservableObject {
             accountMixes = arrayOf()
             accountMixesError = null
             isLoadingAccountMixes = false
+            isSavingLikedMusic = false
         }
     }
 
@@ -974,6 +991,10 @@ class PlayerModel: ObservableObject {
         accountContentProgress = progress
         accountContentError = error
         isLoadingAccountContent = progress != null
+    }
+
+    fun didUpdateLikedMusicSave(saving: Boolean) {
+        isSavingLikedMusic = saving
     }
 
     fun didUpdateDownloadProgress(videoID: String, value: Double?, error: String?) {

@@ -800,8 +800,10 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                     mainHandler.post { PlayerModel.shared.didReceiveRecommendations(skip.lib.Array(emptyList<YouTubeVideo>()), "おすすめを生成できませんでした") }
                     return@launch
                 }
-                // Results are shown only; saving into the playlist store is an
-                // explicit user action (saveRecommendationPlaylist).
+                // Results are saved only by explicit user action
+                // (saveRecommendationPlaylist), while playback switches to the
+                // new list right away so account playback (Liked Music / mix)
+                // is replaced when the generation mode changes.
                 lastRecommendation = pair.first to tracks
                 val videos = tracks.map { track ->
                     YouTubeVideo(
@@ -812,8 +814,13 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                         thumbnailURL = track.thumbnailUrl.takeIf { it.isNotEmpty() }
                     )
                 }
+                val playableItems = tracks.mapNotNull { recTrackToMusicItem(it, pair.first) }
                 mainHandler.post {
                     PlayerModel.shared.didReceiveRecommendations(skip.lib.Array(videos), null)
+                    if (playableItems.isNotEmpty() && controller != null) {
+                        val playableTracks = playableItems.map { register(it) }
+                        play(skip.lib.Array(playableTracks), 0)
+                    }
                 }
             } catch (e: CancellationException) {
                 mainHandler.post { PlayerModel.shared.didReceiveRecommendations(skip.lib.Array(emptyList<YouTubeVideo>()), "生成を中断しました") }
@@ -831,20 +838,28 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             mainHandler.post { toast("保存できる生成結果がありません") }
             return
         }
+        saveTracksAsPlaylist(name, tracks)
+    }
+
+    private fun recTrackToMusicItem(track: RecTrack, albumName: String): MusicItem? {
+        val videoId = track.videoId.takeIf { it.length == 11 } ?: return null
+        return MusicItem(
+            id = videoId.hashCode().toLong(),
+            title = track.title.ifBlank { videoId },
+            artist = track.artist,
+            album = albumName,
+            trackNumber = 0,
+            duration = track.durationSeconds.toLong() * 1000L,
+            contentUri = "https://www.youtube.com/watch?v=$videoId".toUri(),
+            albumArtUri = track.thumbnailUrl.takeIf { it.isNotEmpty() }?.toUri(),
+            format = "YT_STREAM"
+        )
+    }
+
+    /** Replace-or-create a local playlist named [name] with [tracks]. */
+    private fun saveTracksAsPlaylist(name: String, tracks: List<RecTrack>, onDone: (() -> Unit)? = null) {
         bgExecutor.execute {
-            val songs = tracks.map { track ->
-                MusicItem(
-                    id = track.videoId.hashCode().toLong(),
-                    title = track.title,
-                    artist = track.artist,
-                    album = name,
-                    trackNumber = 0,
-                    duration = track.durationSeconds * 1000L,
-                    contentUri = "https://www.youtube.com/watch?v=${track.videoId}".toUri(),
-                    albumArtUri = track.thumbnailUrl.takeIf { it.isNotEmpty() }?.toUri(),
-                    format = "YT_STREAM"
-                )
-            }
+            val songs = tracks.mapNotNull { recTrackToMusicItem(it, name) }
             synchronized(playlists) {
                 val existing = playlists.firstOrNull { it.name == name }
                 if (existing != null) {
@@ -857,7 +872,8 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             savePlaylists()
             mainHandler.post {
                 pushPlaylists()
-                toast("「$name」に${tracks.size}曲を保存しました")
+                onDone?.invoke()
+                toast("「$name」に${songs.size}曲を保存しました")
             }
         }
     }
@@ -883,6 +899,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     @Volatile private var accountCheckJob: Job? = null
     @Volatile private var accountMixesJob: Job? = null
     @Volatile private var accountContentJob: Job? = null
+    @Volatile private var likedSaveJob: Job? = null
     @Volatile private var pendingLoadMixes = false
 
     /**
@@ -972,14 +989,14 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         }
         mainHandler.post { PlayerModel.shared.didBeginAccountMixesLoad() }
         accountMixesJob = accountScope.launch {
-            val result = withContext(Dispatchers.IO) { YouTube.accountMixes(maxContinuations = 3, limit = 8) }
+            val result = withContext(Dispatchers.IO) { YouTube.accountLibrary(limit = 40) }
             result.fold(
                 onSuccess = { mixes ->
                     val items = mixes.map { mix ->
                         AccountMix(
                             id = mix.playlistId,
                             title = mix.title,
-                            subtitle = mix.subtitle ?: "ミックス",
+                            subtitle = mix.subtitle ?: "ライブラリ",
                             thumbnailURL = mix.thumbnailUrl.takeIf { it.isNotBlank() },
                         )
                     }
@@ -991,7 +1008,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                     mainHandler.post {
                         PlayerModel.shared.didUpdateAccountMixes(
                             skip.lib.Array(emptyList<AccountMix>()),
-                            error.message?.takeIf { it.isNotBlank() } ?: "アカウントのミックスを取得できませんでした",
+                            error.message?.takeIf { it.isNotBlank() } ?: "アカウントのライブラリを取得できませんでした",
                         )
                     }
                 },
@@ -1008,7 +1025,47 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     override fun playAccountMix(mix: AccountMix) {
         playAccountContent(emptyMessage = "「${mix.title}」の曲を取得できませんでした") {
             val queued = YouTube.queue(playlistId = mix.id, authenticated = true).getOrNull().orEmpty()
-            if (queued.isNotEmpty()) queued else YouTube.playlist(mix.id).getOrThrow().songs
+            if (queued.isNotEmpty()) {
+                queued
+            } else {
+                val playlistSongs = YouTube.playlist(mix.id).getOrNull()?.songs.orEmpty()
+                if (playlistSongs.isNotEmpty()) playlistSongs else YouTube.albumSongs(mix.id).getOrThrow()
+            }
+        }
+    }
+
+    override fun saveLikedMusicPlaylist() {
+        if (!YtStreamHelper.hasAccountSession()) {
+            mainHandler.post {
+                toast("YouTubeアカウントにログインしていません")
+                PlayerModel.shared.didUpdateLikedMusicSave(false)
+            }
+            return
+        }
+        likedSaveJob?.cancel()
+        likedSaveJob = accountScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { YouTube.likedMusic(limit = 300).getOrThrow() }
+            }
+            mainHandler.post {
+                result.fold(
+                    onSuccess = { songs ->
+                        val tracks = songs.map { RecommendationEngine.toRecTrack(it) }
+                        if (tracks.isEmpty()) {
+                            toast("高く評価した曲を取得できませんでした")
+                            PlayerModel.shared.didUpdateLikedMusicSave(false)
+                        } else {
+                            saveTracksAsPlaylist("高く評価した曲", tracks) {
+                                PlayerModel.shared.didUpdateLikedMusicSave(false)
+                            }
+                        }
+                    },
+                    onFailure = { error ->
+                        toast(error.message?.takeIf { it.isNotBlank() } ?: "高く評価した曲を取得できませんでした")
+                        PlayerModel.shared.didUpdateLikedMusicSave(false)
+                    },
+                )
+            }
         }
     }
 

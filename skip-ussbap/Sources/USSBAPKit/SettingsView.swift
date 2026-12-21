@@ -181,7 +181,7 @@ struct SettingsView: View {
 
     private var appInfo: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("USSBAP v1.8.1")
+            Text("USSBAP v1.8.2")
                 .font(.system(size: 18, weight: .bold))
                 .foregroundColor(.white)
             Text("USB Streaming BitPerfect Audio Player")
@@ -193,7 +193,7 @@ struct SettingsView: View {
                 .padding(.top, 2)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Build: 21")
+                Text("Build: 22")
                 Text("Minimum: Android 14 (API 34)")
                 Text("Audio Engine: ExoPlayer (Media3) / FFmpeg")
                 Text("License: GPL-3.0")
@@ -643,7 +643,7 @@ struct LicensesView: View {
                 .font(.system(size: 14, weight: .bold))
                 .foregroundColor(Theme.accent)
 
-            Text("Version 1.8.1 (build 21) · 2026-12-21")
+            Text("Version 1.8.2 (build 22) · 2026-12-21")
                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                 .foregroundColor(Theme.tertiaryText)
 

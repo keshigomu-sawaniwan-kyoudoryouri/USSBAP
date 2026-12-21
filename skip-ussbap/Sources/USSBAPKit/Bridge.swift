@@ -114,6 +114,9 @@ open class PlayerBridge {
     open func playAccountMix(_ mix: AccountMix) {
     }
 
+    open func saveLikedMusicPlaylist() {
+    }
+
     open func downloadYouTube(_ video: YouTubeVideo, autoplay: Bool, playlistID: String?) {
     }
 

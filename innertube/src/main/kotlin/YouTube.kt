@@ -36,6 +36,7 @@ import com.jin.bitperfect.innertube.models.response.SearchResponse
 import com.jin.bitperfect.innertube.utils.parseCookieString
 import com.jin.bitperfect.innertube.pages.AccountMix
 import com.jin.bitperfect.innertube.pages.accountMixes
+import com.jin.bitperfect.innertube.pages.libraryAccountMixes
 import com.jin.bitperfect.innertube.pages.AlbumPage
 import com.jin.bitperfect.innertube.pages.ArtistItemsContinuationPage
 import com.jin.bitperfect.innertube.pages.ArtistItemsPage
@@ -1031,6 +1032,40 @@ object YouTube {
         check(hasAccountSession()) { "YouTubeアカウントにログインしていません" }
         val home = home(maxContinuations = maxContinuations, authenticated = true).getOrThrow()
         home.accountMixes(limit)
+    }
+
+    /** Fetch every page of a Library tab endpoint (playlists / albums etc.). */
+    private suspend fun completedLibraryPage(browseId: String, maxPages: Int = 20): LibraryPage {
+        val first = library(browseId).getOrThrow()
+        val items = first.items.toMutableList()
+        val seen = mutableSetOf<String>()
+        var continuation = first.continuation
+        var pages = 0
+        while (continuation != null && pages++ < maxPages && seen.add(continuation)) {
+            val next = libraryContinuation(continuation).getOrNull() ?: break
+            items += next.items
+            continuation = next.continuation
+        }
+        return LibraryPage(items = items, continuation = null)
+    }
+
+    /**
+     * Account content from the YouTube Music Web Library tab: playlists and
+     * albums only (no artists / subscriptions). Requires a logged-in session.
+     */
+    suspend fun accountLibrary(limit: Int = 40): Result<List<AccountMix>> = runCatching {
+        check(hasAccountSession()) { "YouTubeアカウントにログインしていません" }
+        val playlistsResult = runCatching { completedLibraryPage("FEmusic_liked_playlists") }
+        val albumsResult = runCatching { completedLibraryPage("FEmusic_liked_albums") }
+        if (playlistsResult.isFailure && albumsResult.isFailure) {
+            throw playlistsResult.exceptionOrNull() ?: albumsResult.exceptionOrNull()!!
+        }
+        val playlists = playlistsResult.getOrNull()?.items.orEmpty()
+            .filterIsInstance<PlaylistItem>()
+            .filterNot { it.id == "SE" }
+        val albums = albumsResult.getOrNull()?.items.orEmpty()
+            .filterIsInstance<AlbumItem>()
+        libraryAccountMixes(playlists, albums, limit)
     }
 
     suspend fun transcript(videoId: String): Result<String> = runCatching {
