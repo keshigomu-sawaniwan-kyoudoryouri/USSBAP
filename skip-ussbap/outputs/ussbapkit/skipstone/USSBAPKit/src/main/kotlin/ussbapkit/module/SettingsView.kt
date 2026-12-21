@@ -294,7 +294,7 @@ internal class SettingsView: View {
         get() {
             return VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    Text(LocalizedStringKey(stringLiteral = "USSBAP v1.8.0"))
+                    Text(LocalizedStringKey(stringLiteral = "USSBAP v1.8.1"))
                         .font(Font.system(size = 18.0, weight = Font.Weight.bold))
                         .foregroundColor(Color.white).Compose(composectx)
                     Text(LocalizedStringKey(stringLiteral = "USB Streaming BitPerfect Audio Player"))
@@ -307,7 +307,7 @@ internal class SettingsView: View {
 
                     VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->
                         ComposeBuilder { composectx: ComposeContext ->
-                            Text(LocalizedStringKey(stringLiteral = "Build: 20")).Compose(composectx)
+                            Text(LocalizedStringKey(stringLiteral = "Build: 21")).Compose(composectx)
                             Text(LocalizedStringKey(stringLiteral = "Minimum: Android 14 (API 34)")).Compose(composectx)
                             Text(LocalizedStringKey(stringLiteral = "Audio Engine: ExoPlayer (Media3) / FFmpeg")).Compose(composectx)
                             Text(LocalizedStringKey(stringLiteral = "License: GPL-3.0")).Compose(composectx)
@@ -907,7 +907,7 @@ internal class LicensesView: View {
                         .font(Font.system(size = 14.0, weight = Font.Weight.bold))
                         .foregroundColor(Theme.accent).Compose(composectx)
 
-                    Text(LocalizedStringKey(stringLiteral = "Version 1.8.0 (build 20) · 2026-12-21"))
+                    Text(LocalizedStringKey(stringLiteral = "Version 1.8.1 (build 21) · 2026-12-21"))
                         .font(Font.system(size = 10.0, weight = Font.Weight.medium, design = Font.Design.monospaced))
                         .foregroundColor(Theme.tertiaryText).Compose(composectx)
 
