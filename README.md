@@ -4,8 +4,9 @@ Android 向けの音楽プレーヤーです。ローカル音源（FLAC / ALAC 
 
 UI は **SwiftUI で記述し、Skip（skip.tools）で Jetpack Compose / Kotlin にトランスパイル**しています。プラットフォーム依存の処理（再生エンジン、ライブラリ DB、YouTube 解決、ダウンロード、歌詞取得、USB 検出など）は Kotlin 側の `USSBAPPlayerBridge` が受け持ち、SwiftUI 側の `PlayerModel` と Bridge プロトコルを介して接続します。
 
-> **USB DAC について**  
-> かつて実装していた raw UAC2 直接送信（DIRECT USB）と USB Audio HAL / Mixer Attributes API によるビットパーフェクト出力は、Android ポータブル版では削除しました。現在は **Android の標準システム出力（システムミキサー）経由**で、USB DAC が接続されていればそこへ、無ければスピーカーへ出力します。DAC 検出（`UsbAudioDetect`）は OUTPUT 表示のために維持しています。44.1 kHz の音源はミキサーでリサンプルされる場合があります。
+> **USB DACについて**
+>
+> 「再生設定 → OUTPUT → USB DACのビットパーフェクト出力」をオンにすると、対応するUSB DACとステレオのFLAC / WAV / ALACのPCM形式が一致する場合にAndroidの `AudioMixerAttributes` でビットパーフェクト出力を要求します。次の曲から適用されます。条件を満たさない場合はAndroidのシステムミキサーで再生します。
 
 ## 主な機能
 
@@ -40,7 +41,7 @@ app/                             Android ホスト
 
 - UI 変更は `skip-ussbap/Sources/USSBAPKit` の Swift を編集し、Skip で再トランスパイルして `USSBAPKit` を mavenLocal に公開 → アプリをビルドします。
 - SkipUI ランタイムには動作パッチを適用しています（SF Symbol → Material アイコンのマップ、`ScrollView`/`LazyVStack` の scrollTo anchor 対応など）。パッチ済みファイルは `skip-ussbap/outputs/` に同梱しています。
-- 旧実装（DIRECT USB / USB Audio HAL / DSD ネイティブ出力 / USB 音量）のコードは削除済みです。`UsbAudioDetect` による検出と、出力情報の表示のみが残っています。
+- USB出力はAndroidのオーディオ経路を使います。SIGNAL DECKにシステムミキサーまたはUSBのビットパーフェクト経路を表示します。
 
 ## 必要環境
 

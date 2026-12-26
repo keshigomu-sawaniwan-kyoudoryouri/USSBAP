@@ -17,6 +17,7 @@ import kotlin.math.*
 
 /** Streaming-only Temporal v2 processor. Local/USB bit-perfect playback never enters this path. */
 class TemporalDauAudioProcessor(context: Context) : BaseAudioProcessor() {
+    private val appContext = context.applicationContext
     private val n = 1024
     private val hop = 512
     private val highStart = 128
@@ -124,7 +125,6 @@ class TemporalDauAudioProcessor(context: Context) : BaseAudioProcessor() {
 
     init {
         updateSelectedBackend()
-        val appContext = context.applicationContext
         worker.execute { initializeBackend(appContext) }
     }
 
@@ -153,15 +153,15 @@ class TemporalDauAudioProcessor(context: Context) : BaseAudioProcessor() {
         val fp32 = try { context.assets.open("model/dau_temporal_1p5m_fp32.onnx").use { it.readBytes() } }
             catch (t: Throwable) { failInitialization("FP32 asset: ${t.message}"); return }
         val fp16 = try { context.assets.open("model/dau_temporal_1p5m_fp16.onnx").use { it.readBytes() } }
-            catch (t: Throwable) { failInitialization("FP16 asset: ${t.message}"); return }
+            catch (t: Throwable) { AppLogger.w("DAU_BACKEND", "FP16 asset unavailable", t); null }
         val qdq = try { context.assets.open("model/dau_temporal_1p5m_qdq.onnx").use { it.readBytes() } }
-            catch (t: Throwable) { failInitialization("QDQ asset: ${t.message}"); return }
+            catch (t: Throwable) { AppLogger.w("DAU_BACKEND", "QDQ asset unavailable", t); null }
         val failures = ArrayList<String>(4)
         if (!htpUsable) {
             failures += "QNN HTP: /dev/adsprpc-smd EACCES (OEM untrusted_app policy)"
         }
         val attempts = buildList {
-            if (htpUsable) {
+            if (htpUsable && qdq != null) {
                 add(Triple("QNN HTP", qdq, mapOf(
                     "backend_type" to "htp",
                     "soc_model" to "57",
@@ -170,7 +170,7 @@ class TemporalDauAudioProcessor(context: Context) : BaseAudioProcessor() {
             }
             // GPU runs FP16 internally; using an explicitly FP16 graph avoids
             // the FP32->FP16 conversion and keeps more weights in half precision.
-            add(Triple("QNN GPU FP16", fp16, mapOf("backend_type" to "gpu")))
+            if (fp16 != null) add(Triple("QNN GPU FP16", fp16, mapOf("backend_type" to "gpu")))
             add(Triple("QNN GPU FP32", fp32, mapOf("backend_type" to "gpu")))
         }
         for ((label, model, providerOptions) in attempts) {
@@ -198,6 +198,10 @@ class TemporalDauAudioProcessor(context: Context) : BaseAudioProcessor() {
                 AppLogger.w("DAU_BACKEND", "$label unavailable", t)
             }
         }
+        initializeCpu(fp32, failures)
+    }
+
+    private fun initializeCpu(fp32: ByteArray, failures: MutableList<String>) {
         try {
             val options = OrtSession.SessionOptions().apply {
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
@@ -255,7 +259,8 @@ class TemporalDauAudioProcessor(context: Context) : BaseAudioProcessor() {
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.channelCount != 2 || inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
-            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+            DauControl.inferenceActive = false
+            return AudioProcessor.AudioFormat.NOT_SET
         }
         resetRequested = true
         return inputAudioFormat
@@ -282,6 +287,7 @@ class TemporalDauAudioProcessor(context: Context) : BaseAudioProcessor() {
                 backendV2 == "INITIALIZING" || sessionV2 != null) &&
             inputAudioFormat.sampleRate in 44100..48000
         if (!processingPath) {
+            DauControl.inferenceActive = false
             resetRequested = true
             wasActive = false
             inputQueue.clear()
@@ -897,7 +903,6 @@ class TemporalDauAudioProcessor(context: Context) : BaseAudioProcessor() {
         DauControl.detectedCutoffHz = (airCutoffHz[0] + airCutoffHz[1]) * .5f
         DauControl.openedGateBins = openedGateBins
         if (DauControl.autoStrength) { val target=(1.08f-lift/48f).coerceIn(.76f,1.12f);DauControl.analysisFactor=DauControl.analysisFactor*.94f+target*.06f }
-        DauControl.inferenceActive = true
         return renderedBlock
     }
 
@@ -923,13 +928,24 @@ class TemporalDauAudioProcessor(context: Context) : BaseAudioProcessor() {
                 }
                 val elapsed = (System.nanoTime() - started) / 1_000_000f
                 DauControl.processingMs = if (DauControl.processingMs == 0f) elapsed else DauControl.processingMs * .85f + elapsed * .15f
+                DauControl.completedInferenceCount++
+                DauControl.lastCompletedAtMs = android.os.SystemClock.elapsedRealtime()
                 DauControl.inferenceActive = true
             } catch (t: Throwable) {
-                // Runtime accelerator resets are audible only if processing blocks.
-                // Keep dry audio flowing and expose the failure for diagnostics.
-                DauControl.backendDiagnostics = "${backend.label} runtime: ${t.message ?: t.javaClass.simpleName}"
+                val reason = "${backend.label} runtime: ${t.message ?: t.javaClass.simpleName}"
                 DauControl.inferenceActive = false
-                AppLogger.w("DAU_INFERENCE", DauControl.backendDiagnostics, t)
+                sessionV2 = null
+                publishedResidual.set(null)
+                runCatching { backend.session.close() }
+                if (backend.label == "ONNX CPU") {
+                    failInitialization(reason)
+                } else {
+                    AppLogger.w("DAU_INFERENCE", "Falling back to CPU: $reason", t)
+                    val fp32 = runCatching {
+                        appContext.assets.open("model/dau_temporal_1p5m_fp32.onnx").use { it.readBytes() }
+                    }.getOrNull()
+                    if (fp32 != null) initializeCpu(fp32, mutableListOf(reason)) else failInitialization(reason)
+                }
             } finally {
                 inferenceQueued.set(false)
             }
@@ -984,6 +1000,7 @@ class TemporalDauAudioProcessor(context: Context) : BaseAudioProcessor() {
         DauControl.processingMs = DauControl.processingMs * .9f + elapsed * .1f
         val lift = (10 * log10((outputHigh + 1e-12) / (inputHigh + 1e-12))).toFloat().coerceIn(0f, 24f)
         DauControl.highBandLiftDb = DauControl.highBandLiftDb * .85f + lift * .15f
+        DauControl.lastCompletedAtMs = android.os.SystemClock.elapsedRealtime()
         DauControl.inferenceActive = true
         return renderedBlock
     }

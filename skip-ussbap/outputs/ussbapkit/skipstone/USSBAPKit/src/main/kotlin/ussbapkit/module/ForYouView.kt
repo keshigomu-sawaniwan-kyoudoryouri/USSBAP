@@ -524,17 +524,18 @@ internal class ForYouView: View, MutableStruct {
         get() {
             return VStack(alignment = HorizontalAlignment.leading, spacing = 6.0) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    Text(if (musicPage == SearchView.MusicPage.home) "YouTube Musicからのおすすめ" else "アカウントのライブラリ（プレイリスト / アルバム）")
-                        .font(Font.system(size = 10.0, weight = Font.Weight.semibold, design = Font.Design.monospaced))
-                        .foregroundColor(Theme.tertiaryText)
-                        .padding(Edge.Set.top, 2.0).Compose(composectx)
+                    if (musicPage != SearchView.MusicPage.home) {
+                        Text(LocalizedStringKey(stringLiteral = "アカウントのライブラリ（プレイリスト / アルバム）"))
+                            .font(Font.system(size = 10.0, weight = Font.Weight.semibold, design = Font.Design.monospaced))
+                            .foregroundColor(Theme.tertiaryText).Compose(composectx)
+                    }
 
                     if (player.isLoadingAccountMixes) {
                         HStack(spacing = 7.0) { ->
                             ComposeBuilder { composectx: ComposeContext ->
                                 ProgressView()
                                     .tint(Theme.accent).Compose(composectx)
-                                Text(LocalizedStringKey(stringLiteral = "ライブラリを読み込み中…"))
+                                Text(if (musicPage == SearchView.MusicPage.home) "ホームフィードを読み込み中…" else "ライブラリを読み込み中…")
                                     .font(Font.system(size = 10.0))
                                     .foregroundColor(Theme.secondaryText).Compose(composectx)
                                 ComposeResult.ok
@@ -547,10 +548,12 @@ internal class ForYouView: View, MutableStruct {
                             .font(Font.system(size = 10.0))
                             .foregroundColor(Theme.alert)
                             .fixedSize(horizontal = false, vertical = true).Compose(composectx)
-                        compactButton("ライブラリを再読み込み") { -> player.loadAccountMixes() }.Compose(composectx)
+                        compactButton("再読み込み") { -> player.loadAccountMixes() }.Compose(composectx)
                     }
 
-                    if (!visibleAccountMixes.isEmpty) {
+                    if (musicPage == SearchView.MusicPage.home && !visibleAccountMixes.isEmpty) {
+                        homeShelves.Compose(composectx)
+                    } else if (!visibleAccountMixes.isEmpty) {
                         ForEach(visibleAccountMixes) { mix ->
                             ComposeBuilder { composectx: ComposeContext ->
                                 Button(action = { -> player.playAccountMix(mix) }) { ->
@@ -597,7 +600,74 @@ internal class ForYouView: View, MutableStruct {
             }
         }
 
-    private fun accountMixThumbnail(mix: AccountMix): View {
+    private val homeShelves: View
+        get() {
+            val items = visibleAccountMixes.sref()
+            var seen: Set<String> = setOf()
+            val titles = items.compactMap { it -> it.shelfTitle }.filter { it -> seen.insert(it).inserted }
+            return VStack(alignment = HorizontalAlignment.leading, spacing = 22.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    ForEach(titles, id = { it }) { title ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            VStack(alignment = HorizontalAlignment.leading, spacing = 8.0) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Text(title)
+                                        .font(Font.system(size = 17.0, weight = Font.Weight.bold))
+                                        .foregroundColor(Color.white)
+                                        .accessibilityAddTraits(AccessibilityTraits.isHeader).Compose(composectx)
+                                    ScrollView(Axis.Set.horizontal, showsIndicators = false) { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            LazyHStack(alignment = VerticalAlignment.top, spacing = 10.0) { ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    ForEach(items.filter { it -> it.shelfTitle == title }) { item ->
+                                                        ComposeBuilder { composectx: ComposeContext ->
+                                                            Button(action = { -> player.playAccountMix(item) }) { ->
+                                                                ComposeBuilder { composectx: ComposeContext ->
+                                                                    VStack(alignment = HorizontalAlignment.leading, spacing = 6.0) { ->
+                                                                        ComposeBuilder { composectx: ComposeContext ->
+                                                                            accountMixThumbnail(item, size = 112.0).Compose(composectx)
+                                                                            Text(item.title)
+                                                                                .font(Font.system(size = 13.0, weight = Font.Weight.semibold))
+                                                                                .foregroundColor(Color.white)
+                                                                                .lineLimit(2).Compose(composectx)
+                                                                            if (!item.subtitle.isEmpty) {
+                                                                                Text(item.subtitle)
+                                                                                    .font(Font.system(size = 11.0))
+                                                                                    .foregroundColor(Theme.secondaryText)
+                                                                                    .lineLimit(1).Compose(composectx)
+                                                                            }
+                                                                            ComposeResult.ok
+                                                                        }
+                                                                    }
+                                                                    .frame(width = 112.0, alignment = Alignment.leading)
+                                                                    .padding(8.0)
+                                                                    .background(RoundedRectangle(cornerRadius = 10.0).fill(Theme.card)).Compose(composectx)
+                                                                    ComposeResult.ok
+                                                                }
+                                                            }
+                                                            .buttonStyle(PlainButtonStyle.plain)
+                                                            .disabled(player.isLoadingAccountContent).Compose(composectx)
+                                                            ComposeResult.ok
+                                                        }
+                                                    }.Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
+                                            }.Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }.Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+        }
+
+    private fun accountMixThumbnail(mix: AccountMix, size: Double = 42.0): View {
         return Group { ->
             ComposeBuilder { composectx: ComposeContext ->
                 linvokeComposable l@{
@@ -628,7 +698,7 @@ internal class ForYouView: View, MutableStruct {
                 ComposeResult.ok
             }
         }
-        .frame(width = 42.0, height = 42.0)
+        .frame(width = size, height = size)
         .clipShape(RoundedRectangle(cornerRadius = 5.0, style = RoundedCornerStyle.continuous))
     }
 

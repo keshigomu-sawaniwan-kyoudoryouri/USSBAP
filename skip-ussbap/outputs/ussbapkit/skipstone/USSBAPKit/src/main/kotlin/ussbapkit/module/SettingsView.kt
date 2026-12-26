@@ -437,12 +437,12 @@ internal class PlaybackSettingsView: View {
                         .tracking(0.8)
                         .foregroundColor(Theme.secondaryText).Compose(composectx)
 
-                    Text(LocalizedStringKey(stringLiteral = "SYSTEM AUDIO ROUTE"))
+                    Text(if (player.usbBitPerfectEnabled) "USB BIT-PERFECT 優先" else "SYSTEM AUDIO ROUTE")
                         .font(Font.system(size = 18.0, weight = Font.Weight.bold, design = Font.Design.monospaced))
                         .foregroundColor(Color.white)
                         .padding(Edge.Set.top, 2.0).Compose(composectx)
 
-                    Text(LocalizedStringKey(stringLiteral = "Android の標準オーディオ経路"))
+                    Text(LocalizedStringKey(stringLiteral = "対応USB DACと形式が一致するステレオのロスレス音源で有効。次の曲から適用します。"))
                         .font(Font.system(size = 11.0))
                         .foregroundColor(Theme.secondaryText)
                         .padding(Edge.Set.top, 2.0).Compose(composectx)
@@ -452,6 +452,8 @@ internal class PlaybackSettingsView: View {
                         .frame(height = 1.0)
                         .padding(Edge.Set.vertical, 10.0).Compose(composectx)
 
+                    Toggle(LocalizedStringKey(stringLiteral = "USB DACのビットパーフェクト出力"), isOn = Binding({ _player.wrappedValue.usbBitPerfectEnabled }, { it -> _player.wrappedValue.usbBitPerfectEnabled = it }))
+                        .tint(Theme.accent).Compose(composectx)
                     infoRow("デバイス", player.outputDetail).Compose(composectx)
                     infoRow("ACTIVE ROUTE", player.activeRouteText.uppercased()).Compose(composectx)
                     infoRow("出力レート", player.outputRateText).Compose(composectx)
@@ -596,7 +598,14 @@ internal class PlaybackSettingsView: View {
                     infoRow("MODEL", "DAU TEMPORAL").Compose(composectx)
                     infoRow("PROCESSOR", player.aiStatusLabel).Compose(composectx)
                     if (player.aiRestorationStatus == AIRestorationStatus.active) {
-                        infoRow("推論", String(format = "%.1f ms", player.aiInferenceMs)).Compose(composectx)
+                        infoRow("推論時間（平均）", String(format = "%.1f ms", player.aiInferenceMs)).Compose(composectx)
+                        if (player.aiInferenceCount > 0) {
+                            infoRow("完了した推論", "${player.aiInferenceCount} 回").Compose(composectx)
+                        }
+                    } else if (player.aiRestorationEnabled) {
+                        Text(LocalizedStringKey(stringLiteral = "対応する圧縮音源を再生し、処理が始まると数値が表示されます。"))
+                            .font(Font.system(size = 10.0))
+                            .foregroundColor(Theme.secondaryText).Compose(composectx)
                     }
 
                     Text(LocalizedStringKey(stringLiteral = "AI 補正または EQ オン中は SIGNAL DECK が PROCESSED になります。ビットパーフェクト表示は行いません。"))
@@ -904,7 +913,7 @@ YouTube ストリームも ExoPlayer で再生します。AAC / MP3 には AI DA
 
 EQ はサンプル値を変更するため、オンの間はビットパーフェクト再生ではありません。オフに戻すと DIRECT 経路に戻ります。""").Compose(composectx)
 
-                    disclosureSection("3. AI DAU", """DAU TEMPORAL は圧縮音源 (AAC / MP3 / YouTube) の高域を補正する DSP です。44.1 / 48 kHz のステレオまたはモノラルだけを対象とし、FLAC / WAV / ALAC は変更しません。EQ と同時に使う場合は AI の後段に EQ を適用します。""").Compose(composectx)
+                    disclosureSection("3. AI DAU", """DAU TEMPORAL は圧縮音源 (AAC / MP3 / YouTube) の高域を補正する DSP です。44.1 / 48 kHz のステレオだけを対象とし、FLAC / WAV / ALAC は変更しません。EQ と同時に使う場合は AI の後段に EQ を適用します。""").Compose(composectx)
 
                     disclosureSection("4. ビットパーフェクト判定", """実際の出力レートは端末・OS・DAC が決めます。本アプリは「ビットパーフェクト」を保証せず、SOURCE / REQUESTED / ACTUAL を分離して表示します。
 
@@ -914,7 +923,7 @@ EQ はサンプル値を変更するため、オンの間はビットパーフ�
 
 YouTube ログイン Cookie は端末内の暗号化ストレージに保存し、YouTube Music のログイン確認・アカウント依存コンテンツ（高く評価した曲 / アカウントのミックス / パーソナライズフィード）の取得にのみ使用します。未ログイン時はアカウント向けリクエストを送信しません。""").Compose(composectx)
 
-                    disclosureSection("6. iOS 版との違い", """iOS 版の EQ はローカルとストリーミングの両方で使えますが、Android 版の DSP / EQ はストリーミング / 圧縮音源が対象です。USB DAC の排他制御や DIRECT USB モードは本アプリの Android 版では廃止しました。""").Compose(composectx)
+                    disclosureSection("6. iOS 版との違い", """iOS 版の EQ はローカルとストリーミングの両方で使えますが、Android 版の DSP / EQ はストリーミング / 圧縮音源が対象です。対応USB DACでは、再生設定からAndroidのビットパーフェクト出力を優先できます。""").Compose(composectx)
 
                     Text(LocalizedStringKey(stringLiteral = "ソースコードと NOTICE: https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP"))
                         .font(Font.system(size = 10.0))

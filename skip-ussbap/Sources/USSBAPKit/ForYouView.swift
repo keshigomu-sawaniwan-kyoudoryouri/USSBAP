@@ -378,16 +378,17 @@ struct ForYouView: View {
 
     private var accountMixesSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(musicPage == .home ? "YouTube Musicからのおすすめ" : "アカウントのライブラリ（プレイリスト / アルバム）")
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .foregroundColor(Theme.tertiaryText)
-                .padding(.top, 2)
+            if musicPage != .home {
+                Text("アカウントのライブラリ（プレイリスト / アルバム）")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundColor(Theme.tertiaryText)
+            }
 
             if player.isLoadingAccountMixes {
                 HStack(spacing: 7) {
                     ProgressView()
                         .tint(Theme.accent)
-                    Text("ライブラリを読み込み中…")
+                    Text(musicPage == .home ? "ホームフィードを読み込み中…" : "ライブラリを読み込み中…")
                         .font(.system(size: 10))
                         .foregroundColor(Theme.secondaryText)
                 }
@@ -398,12 +399,14 @@ struct ForYouView: View {
                     .font(.system(size: 10))
                     .foregroundColor(Theme.alert)
                     .fixedSize(horizontal: false, vertical: true)
-                compactButton("ライブラリを再読み込み") {
+                compactButton("再読み込み") {
                     player.loadAccountMixes()
                 }
             }
 
-            if !visibleAccountMixes.isEmpty {
+            if musicPage == .home && !visibleAccountMixes.isEmpty {
+                homeShelves
+            } else if !visibleAccountMixes.isEmpty {
                 ForEach(visibleAccountMixes) { mix in
                     Button(action: { player.playAccountMix(mix) }) {
                         HStack(spacing: 9) {
@@ -436,7 +439,49 @@ struct ForYouView: View {
         }
     }
 
-    private func accountMixThumbnail(_ mix: AccountMix) -> some View {
+    private var homeShelves: some View {
+        let items = visibleAccountMixes
+        var seen: Set<String> = []
+        let titles = items.compactMap { $0.shelfTitle }.filter { seen.insert($0).inserted }
+        return VStack(alignment: .leading, spacing: 22) {
+            ForEach(titles, id: \.self) { title in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(title)
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(.white)
+                        .accessibilityAddTraits(.isHeader)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 10) {
+                            ForEach(items.filter { $0.shelfTitle == title }) { item in
+                                Button(action: { player.playAccountMix(item) }) {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        accountMixThumbnail(item, size: 112)
+                                        Text(item.title)
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundColor(.white)
+                                            .lineLimit(2)
+                                        if !item.subtitle.isEmpty {
+                                            Text(item.subtitle)
+                                                .font(.system(size: 11))
+                                                .foregroundColor(Theme.secondaryText)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .frame(width: 112, alignment: .leading)
+                                    .padding(8)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(player.isLoadingAccountContent)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func accountMixThumbnail(_ mix: AccountMix, size: CGFloat = 42) -> some View {
         Group {
             if let text = mix.thumbnailURL, let url = URL(string: text) {
                 AsyncImage(url: url, scale: 1.0, content: { image in
@@ -448,7 +493,7 @@ struct ForYouView: View {
                 Rectangle().fill(Theme.cardElevated)
             }
         }
-        .frame(width: 42, height: 42)
+        .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
     }
 

@@ -20,6 +20,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes as Media3AudioAttributes
 import androidx.media3.common.C
@@ -86,17 +89,23 @@ class AudioPlaybackService : MediaSessionService() {
         }
     }
 
-    private data class PcmSpec(val sampleRate: Int, val bitDepth: Int, val channels: Int)
+    private data class PcmSpec(val sampleRate: Int, val bitDepth: Int, val channels: Int, val exact: Boolean = false)
+
+    private fun usbBitPerfectEnabled(): Boolean =
+        getSharedPreferences("BitPerfectPrefs", MODE_PRIVATE).getBoolean("usb_bit_perfect", false)
 
     private fun probePcmSpec(inputPath: String): PcmSpec = try {
         val info = FFprobeKit.getMediaInformation(inputPath).mediaInformation
         val stream = info?.streams?.find { it.type == "audio" } ?: info?.streams?.firstOrNull()
         val rate = stream?.sampleRate?.toIntOrNull()?.takeIf { it in 8000..384000 } ?: 44100
-        val rawBits = stream?.getStringProperty("bits_per_raw_sample")?.toIntOrNull()
+        val rawBits = stream?.getStringProperty("bits_per_raw_sample")?.toIntOrNull()?.takeIf { it > 0 }
             ?: stream?.getStringProperty("bits_per_sample")?.toIntOrNull() ?: 16
         val bits = when { rawBits > 24 -> 32; rawBits > 16 -> 24; else -> 16 }
-        val channels = stream?.getNumberProperty("channels")?.toInt()?.coerceIn(1, 2) ?: 2
-        PcmSpec(rate, bits, channels)
+        val channels = stream?.getNumberProperty("channels")?.toInt() ?: 2
+        val codec = stream?.codec.orEmpty()
+        val lossless = codec in setOf("flac", "alac") || codec.startsWith("pcm_s")
+        PcmSpec(rate, bits, channels, lossless && rawBits in setOf(16, 24, 32) &&
+            stream?.sampleRate?.toIntOrNull() == rate)
     } catch (t: Throwable) {
         AppLogger.w("FORMAT", "Probe failed; using 44.1k/16", t)
         PcmSpec(44100, 16, 2)
@@ -113,6 +122,9 @@ class AudioPlaybackService : MediaSessionService() {
     @Volatile private var currentAlacSessionId = 0L
     
     private var alacPlaybackThread: Thread? = null
+    private var bypassAllowsUsb = true
+    private val mixerLock = Any()
+    private var mixerOwner: Long? = null
     @Volatile private var ffmpegPositionMs = 0L
     @Volatile private var ffmpegDurationMs = 0L
     private var currentAlacItem: MediaItem? = null
@@ -325,18 +337,9 @@ class AudioPlaybackService : MediaSessionService() {
                 val repeatBefore = basePlayer.repeatMode
                 val hasAlac = mediaItems.any { it.mediaId == "ALAC_FILE" }
                 val hasDsd = mediaItems.any { it.mediaId == "DSD_FILE" }
-                val hasDauMedia = mediaItems.any { it.mediaId == "YT_STREAM" || it.mediaId == "COMPRESSED_FILE" || it.mediaId == "DOWNLOADED_VIDEO" }
-                val usbNow = try {
-                    (getSystemService(Context.AUDIO_SERVICE) as AudioManager)
-                        .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                        .any { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
-                } catch (_: Exception) { false }
                 if (hasDsd || hasAlac) {
                     currentBackend = PlaybackBackend.FFMPEG
                 }
-                // Select the PCM transport before ExoPlayer configures its
-                // audio renderer. Compressed/DAU audio must use the normal USB
-                // HAL; only local FLAC uses the raw UAC2 native engine.
                 super.setMediaItems(mediaItems, startIndex, startPositionMs)
                 if (repeatBefore != Player.REPEAT_MODE_OFF) super.setRepeatMode(repeatBefore)
                 if (shuffleBefore) {
@@ -380,33 +383,38 @@ class AudioPlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(m: MediaItem?, r: Int) {
                 stopHighResAnalyzer()
                 ytRetryAttempts.clear()
-                if (m == null) return
+                if (m == null) {
+                    DauControl.streamingActive.set(false)
+                    streamingDsp.setStreaming(false)
+                    stopBypass()
+                    return
+                }
                 
-                // ALAC_FILE: MediaCodecでデコード不可のため常にバイパス
-                // YT_STREAM: リモートURLのためバイパスしない
-                // USB DAC接続時: 全フォーマットをバイパスして排他(BIT-PERFECT)モードを試行
+                // Local lossless can use the USB PCM path. Keep compressed
+                // playback in Media3 so DAU and the session DSP can run.
                 val isAlac = m.mediaId == "ALAC_FILE"
                 val isDsd = m.mediaId == "DSD_FILE"
                 val isYtStream = m.mediaId == "YT_STREAM"
                 val isCompressed = m.mediaId == "COMPRESSED_FILE" || m.mediaId == "DOWNLOADED_VIDEO"
                 val isDauEligible = isYtStream || isCompressed
                 DauControl.sourceProfile = m.mediaMetadata.extras?.getString("source_format") ?: if(isYtStream)"stream" else "aac"
+                DauControl.inferenceActive = false
+                DauControl.lastCompletedAtMs = 0L
                 DauControl.streamingActive.set(isDauEligible)
-                streamingDsp.setStreaming(isYtStream)
+                streamingDsp.setStreaming(isDauEligible)
                 val usbConnected = try {
                     (getSystemService(Context.AUDIO_SERVICE) as AudioManager)
                         .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                         .any { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
                 } catch (_: Exception) { false }
                 val localUriText = m.localConfiguration?.uri?.toString()?.lowercase().orEmpty()
-                val isFlacLocal = !isYtStream && localUriText.endsWith(".flac") &&
-                    (localUriText.startsWith("file:") || localUriText.startsWith("content:"))
-                // Local lossless and DSD bypass the DSP chain entirely; the raw
-                // UAC2 bit-perfect HAL path was removed, so everything plays
-                // through the system audio route.
-                val localFlacBypass = isFlacLocal && isHighResLocal(m.localConfiguration?.uri)
-                val useBypass = (isDsd || isAlac || localFlacBypass) &&
-                    !(isCompressed && DauControl.userEnabled.get())
+                val isLocal = localUriText.startsWith("file:") || localUriText.startsWith("content:")
+                val format = m.mediaMetadata.extras?.getString("source_format")?.lowercase()
+                val isFlacLocal = isLocal && (format == "flac" || localUriText.endsWith(".flac"))
+                val losslessLocal = isLocal && (isFlacLocal || format == "wav" || isAlac)
+                val requestUsb = usbConnected && usbBitPerfectEnabled() && losslessLocal
+                val useBypass = isDsd || isAlac || requestUsb ||
+                    (isFlacLocal && isHighResLocal(m.localConfiguration?.uri))
                 AppLogger.i("PLAYER", ">>> Transition: ${m.mediaMetadata.title} (ALAC=$isAlac DSD=$isDsd YT=$isYtStream COMPRESSED=$isCompressed USB=$usbConnected bypass=$useBypass)")
 
                 if (isDsd) {
@@ -519,6 +527,7 @@ class AudioPlaybackService : MediaSessionService() {
         val manager = getSystemService(Context.USB_SERVICE) as UsbManager
         val device = UsbAudioDetect.find(manager)
         if (device == null) {
+            BitPerfectStatus.isActive = false
             BitPerfectStatus.mode = "SYSTEM"
             BitPerfectStatus.deviceName = ""
         } else {
@@ -573,7 +582,7 @@ class AudioPlaybackService : MediaSessionService() {
         AppLogger.i("ALAC_SYNC", "Action: SEEK to ${clamped}ms keepPaused=$keepPaused")
         // DSD is PCM-conversion only (176.4kHz), same as the initial playback.
         val dsdRate = if (item.mediaId == "DSD_FILE") 176_400 else null
-        startBypassPlayback(item, startPositionMs = clamped, startPaused = keepPaused, forcePcmRate = dsdRate)
+        startBypassPlayback(item, startPositionMs = clamped, startPaused = keepPaused, forcePcmRate = dsdRate, allowUsb = bypassAllowsUsb)
     }
 
     private fun invalidatePlayerState(
@@ -617,14 +626,16 @@ class AudioPlaybackService : MediaSessionService() {
         item: MediaItem,
         startPositionMs: Long = 0L,
         startPaused: Boolean = false,
-        forcePcmRate: Int? = null
+        forcePcmRate: Int? = null,
+        allowUsb: Boolean = true
     ) {
         // 1. 以前のセッションを停止
         stopBypass()
         
         // 2. 新しいセッションの初期化
         currentAlacItem = item
-        currentAlacSessionId = System.currentTimeMillis()
+        bypassAllowsUsb = allowUsb
+        currentAlacSessionId += 1
         val localSessionId = currentAlacSessionId
         val startOffsetMs = startPositionMs.coerceAtLeast(0L)
         alacStopRequested = false
@@ -636,6 +647,11 @@ class AudioPlaybackService : MediaSessionService() {
         alacPlaybackThread = Thread {
             var audioTrack: AudioTrack? = null
             var pipePath: String? = null
+            var preferredUsb: AudioDeviceInfo? = null
+            val mediaAttributes = PlatformAudioAttributes.Builder()
+                .setUsage(PlatformAudioAttributes.USAGE_MEDIA)
+                .setContentType(PlatformAudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
             var pfd: ParcelFileDescriptor? = null
             var tempInput: File? = null
             var ffSession: FFmpegSession? = null
@@ -643,6 +659,18 @@ class AudioPlaybackService : MediaSessionService() {
             var totalWritten = 0L
             var exitReason = "unknown"
             var loopError: Throwable? = null
+            var playedPositionMs = startOffsetMs
+
+            fun clearUsbPreference() {
+                val device = preferredUsb ?: return
+                synchronized(mixerLock) {
+                    if (mixerOwner == localSessionId) {
+                        runCatching { systemAudioManager.clearPreferredMixerAttributes(mediaAttributes, device) }
+                        mixerOwner = null
+                    }
+                }
+                preferredUsb = null
+            }
             
             try {
                 AppLogger.i(
@@ -675,195 +703,255 @@ class AudioPlaybackService : MediaSessionService() {
                 val usb = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).find { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
                 val sourceSpec = if (forcePcmRate != null) PcmSpec(forcePcmRate, 24, 2) else probePcmSpec(inputPath)
                 val sourceEncoding = when (sourceSpec.bitDepth) { 24 -> AudioFormat.ENCODING_PCM_24BIT_PACKED; 32 -> AudioFormat.ENCODING_PCM_32BIT; else -> AudioFormat.ENCODING_PCM_16BIT }
-                val allAttrs = if (usb != null) try { am.getSupportedMixerAttributes(usb) } catch (_: Throwable) { emptyList() } else emptyList()
-                val exactBp = allAttrs.firstOrNull { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT && it.format.sampleRate == sourceSpec.sampleRate && it.format.encoding == sourceEncoding }
-                val exactAny = allAttrs.firstOrNull { it.format.sampleRate == sourceSpec.sampleRate && it.format.encoding == sourceEncoding }
-                val selectedAttr = exactBp ?: exactAny ?: allAttrs.minByOrNull { kotlin.math.abs(it.format.sampleRate - sourceSpec.sampleRate) }
-                val exactFormat = selectedAttr == null || (selectedAttr.format.sampleRate == sourceSpec.sampleRate && selectedAttr.format.encoding == sourceEncoding)
-                val sr = forcePcmRate ?: selectedAttr?.format?.sampleRate ?: sourceSpec.sampleRate
-                // Without a real USB mixer attribute we are going through the
-                // Android system mixer. 24-bit packed AudioTrack output is not
-                // reliably supported there on all devices and can crackle even
-                // when frames are aligned, so use 16-bit for the system path.
-                // A USB DAC that exposes a 24/32-bit mixer attribute keeps the
-                // source depth.
-                val selectedEncoding = selectedAttr?.format?.encoding?.takeIf {
-                    it == AudioFormat.ENCODING_PCM_16BIT ||
-                        it == AudioFormat.ENCODING_PCM_24BIT_PACKED ||
-                        it == AudioFormat.ENCODING_PCM_32BIT
-                }
-                val enc = if (usb == null) AudioFormat.ENCODING_PCM_16BIT else (selectedEncoding ?: sourceEncoding)
-                val bitDepth = when (enc) { AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24; AudioFormat.ENCODING_PCM_32BIT -> 32; else -> 16 }
                 val ch = AudioFormat.CHANNEL_OUT_STEREO
-                val rawFormat = when (bitDepth) { 24 -> "s24le"; 32 -> "s32le"; else -> "s16le" }
-                val converted = forcePcmRate != null || !exactFormat || sourceSpec.channels != 2
-                val rateArg = if (forcePcmRate != null) "-ar $forcePcmRate " else if (sr != sourceSpec.sampleRate) "-ar $sr " else ""
-                ffSession = FFmpegKit.executeAsync("-y ${ssArg}-i $inputPath -vn -map_metadata -1 -f $rawFormat ${rateArg}-ac 2 $pipePath") { session ->
-                    AppLogger.i("FFMPEG", "PCM ${sourceSpec.sampleRate}Hz/${sourceSpec.bitDepth}bit/${sourceSpec.channels}ch -> ${sr}Hz/${bitDepth}bit/2ch converted=$converted result=${session.returnCode}")
+                val requested = allowUsb && usb != null && usbBitPerfectEnabled() && forcePcmRate == null
+                val exactBp = if (requested && sourceSpec.exact && sourceSpec.channels == 2 && usb != null) {
+                    runCatching {
+                        am.getSupportedMixerAttributes(usb).firstOrNull {
+                            it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT &&
+                                it.format.sampleRate == sourceSpec.sampleRate &&
+                                it.format.encoding == sourceEncoding && it.format.channelMask == ch
+                        }
+                    }.getOrNull()
+                } else null
+                val sr = sourceSpec.sampleRate
+                fun createTrack(encoding: Int): AudioTrack {
+                    val bufferBytes = AudioTrack.getMinBufferSize(sr, ch, encoding)
+                    check(bufferBytes > 0) { "Unsupported AudioTrack format: $sr Hz, encoding $encoding" }
+                    val track = AudioTrack.Builder().setAudioAttributes(mediaAttributes)
+                        .setAudioFormat(AudioFormat.Builder().setSampleRate(sr).setChannelMask(ch).setEncoding(encoding).build())
+                        .setBufferSizeInBytes(bufferBytes.coerceAtLeast(4096) * 8)
+                        .setTransferMode(AudioTrack.MODE_STREAM).build()
+                    if (track.state != AudioTrack.STATE_INITIALIZED) {
+                        track.release()
+                        error("AudioTrack initialization failed")
+                    }
+                    return track
                 }
 
-                // 5. USB DACで排他(BIT-PERFECT)モードを要求
-                var preferredSet = false
-                if (usb != null) {
-                    try {
-                        // 全属性をログ出力(診断用)
-                        val attrSummary = allAttrs.joinToString(" | ") { a ->
-                            val b = if (a.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT) "BP" else "Mix"
-                            "${a.format.sampleRate}Hz/" + when(a.format.encoding) {
-                                AudioFormat.ENCODING_PCM_16BIT -> "16"
-                                AudioFormat.ENCODING_PCM_24BIT_PACKED -> "24"
-                                AudioFormat.ENCODING_PCM_32BIT -> "32"
-                                AudioFormat.ENCODING_PCM_FLOAT -> "FLT"
-                                else -> "?"
-                            } + "/$b"
+                if (usb != null && exactBp != null) {
+                    synchronized(mixerLock) {
+                        if (!alacStopRequested && localSessionId == currentAlacSessionId &&
+                            runCatching { am.setPreferredMixerAttributes(mediaAttributes, usb, exactBp) }.getOrDefault(false)
+                        ) {
+                            mixerOwner = localSessionId
+                            preferredUsb = usb
                         }
-                        AppLogger.i("BITPERFECT", "DAC [${usb.productName}] mixer: $attrSummary")
-
-                        // BIT_PERFECT属性を検索
-                        val bp = exactBp
-                        if (bp != null) {
-                            val rc = am.setPreferredMixerAttributes(
-                                PlatformAudioAttributes.Builder().setUsage(PlatformAudioAttributes.USAGE_MEDIA).build(),
-                                usb,
-                                bp
-                            )
-                            preferredSet = rc
-                            AppLogger.i("BITPERFECT", "BP ${sr}Hz/${bitDepth}bit rc=$rc success=$preferredSet")
-                        } else {
-                            // フォールバック: BIT_PERFECT未対応でも再生は継続する
-                            val fallback = selectedAttr
-                            if (fallback != null) {
-                                val rc = am.setPreferredMixerAttributes(
-                                    PlatformAudioAttributes.Builder().setUsage(PlatformAudioAttributes.USAGE_MEDIA).build(),
-                                    usb,
-                                    fallback
-                                )
-                                val fbBehavior = if (fallback.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT) "BP" else "MIXING"
-                                AppLogger.i("BITPERFECT", "Fallback $fbBehavior rc=$rc")
-                                preferredSet = fallback.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT && rc
-                            } else {
-                                AppLogger.w("BITPERFECT", "No mixer attributes for USB DAC")
-                            }
+                    }
+                    if (preferredUsb != null) {
+                        audioTrack = runCatching { createTrack(sourceEncoding) }.getOrElse {
+                            AppLogger.w("BITPERFECT", "USB AudioTrack initialization failed; using system mixer", it)
+                            clearUsbPreference()
+                            null
                         }
-                    } catch (e: Exception) {
-                        AppLogger.w("BITPERFECT", "setPreferredMixerAttributes error", e)
                     }
                 }
-                BitPerfectStatus.sampleRate = sr
-                BitPerfectStatus.bitDepth = bitDepth
-                BitPerfectStatus.isActive = preferredSet && !converted
-                BitPerfectStatus.mode = when { BitPerfectStatus.isActive -> "BIT-PERFECT VERIFIED"; selectedAttr != null -> "USB DIRECT"; usb != null -> "USB / SYSTEM FORMAT"; else -> "SYSTEM MIXER" }
-
-                val trackBuilder = AudioTrack.Builder().setAudioAttributes(PlatformAudioAttributes.Builder().setUsage(PlatformAudioAttributes.USAGE_MEDIA).setContentType(PlatformAudioAttributes.CONTENT_TYPE_MUSIC).build())
-                    .setAudioFormat(AudioFormat.Builder().setSampleRate(sr).setChannelMask(ch).setEncoding(enc).build())
-                    .setBufferSizeInBytes(AudioTrack.getMinBufferSize(sr, ch, enc).coerceAtLeast(4096) * 8).setTransferMode(AudioTrack.MODE_STREAM)
-
-                audioTrack = trackBuilder.build()
-                if (audioTrack.state != AudioTrack.STATE_INITIALIZED) {
-                    exitReason = "audiotrack_init_failed"
-                    AppLogger.e("ALAC_START", "AudioTrack Init Failed")
-                    alacState = AlacPlaybackState.ERROR
+                if (audioTrack == null) audioTrack = createTrack(AudioFormat.ENCODING_PCM_16BIT)
+                val enc = if (preferredUsb != null) sourceEncoding else AudioFormat.ENCODING_PCM_16BIT
+                val bitDepth = when (enc) {
+                    AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+                    AudioFormat.ENCODING_PCM_32BIT -> 32
+                    else -> 16
+                }
+                val rawFormat = when (bitDepth) { 24 -> "s24le"; 32 -> "s32le"; else -> "s16le" }
+                val rateArg = if (forcePcmRate != null) "-ar $forcePcmRate " else ""
+                if (alacStopRequested || localSessionId != currentAlacSessionId) {
+                    exitReason = "stop_requested"
                     return@Thread
                 }
+                // Open the read side before launching FFmpeg. A blocking FIFO open
+                // would never return if decoding failed before opening the writer.
+                val pcmInput = Os.open(pipePath, OsConstants.O_RDONLY or OsConstants.O_NONBLOCK, 0)
+                try {
+                    ffSession = FFmpegKit.executeAsync("-y ${ssArg}-i $inputPath -map 0:a:0 -vn -map_metadata -1 -f $rawFormat ${rateArg}-ac 2 $pipePath") { session ->
+                        AppLogger.i("FFMPEG", "PCM ${sourceSpec.sampleRate}Hz/${sourceSpec.bitDepth}bit -> ${sr}Hz/${bitDepth}bit result=${session.returnCode}")
+                    }
 
-                // 6. 再生開始（シーク時に一時停止維持も可）
-                if (startPaused) {
-                    audioTrack.play()
-                    audioTrack.pause()
-                    alacPaused = true
-                    alacState = AlacPlaybackState.PAUSED
-                } else {
-                    audioTrack.play()
-                    alacState = AlacPlaybackState.PLAYING
-                }
-                invalidatePlayerState(seekDiscontinuity = startOffsetMs > 0L)
-                AppLogger.i(
-                    "ALAC_LOOP_ENTER",
-                    "localSessionId=$localSessionId, currentAlacSessionId=$currentAlacSessionId, " +
-                        "alacPaused=$alacPaused, alacStopRequested=$alacStopRequested, startOffsetMs=$startOffsetMs, " +
-                        "preferred=$preferredSet"
-                )
-
-                FileInputStream(pipePath).use { stream ->
-                    // PCM frames must stay byte-aligned. 8192-byte reads are
-                    // not a multiple of a 6-byte 24-bit stereo frame, which
-                    // made every buffer start mid-sample and produced constant
-                    // crackle. Read into a frame-aligned accumulator and only
-                    // hand complete frames to AudioTrack.
-                    val frameBytes = ((bitDepth + 7) / 8) * 2
-                    val buffer = ByteArray(frameBytes * 4096)
-                    var filled = 0
-                    var writeFailed = false
-                    while (!alacStopRequested && localSessionId == currentAlacSessionId) {
-                        if (alacPaused) {
-                            if (audioTrack.playState == AudioTrack.PLAYSTATE_PLAYING) audioTrack.pause()
-                            Thread.sleep(10)
-                            continue
-                        } else {
-                            if (audioTrack.playState == AudioTrack.PLAYSTATE_PAUSED) audioTrack.play()
-                        }
-
-                        val read = stream.read(buffer, filled, buffer.size - filled)
-                        if (read < 0) {
-                            exitReason = "pcm_eof_or_empty_read(read=$read)"
-                            break
-                        }
-                        if (read == 0) continue
-                        filled += read
-                        val frames = filled / frameBytes
-                        if (frames <= 0) continue
-                        val chunkBytes = frames * frameBytes
-
-                        if (writeCount == 0) {
-                            analyzeBytes(buffer, chunkBytes, "ALAC_FIRST_PCM")
-                        }
-                        feedBypassSpectrum(buffer, chunkBytes, sr, bitDepth)
-
-                        var offset = 0
-                        while (offset < chunkBytes) {
-                            val res = audioTrack.write(buffer, offset, chunkBytes - offset)
-                            if (res < 0) {
-                                exitReason = "audiowrite_error(res=$res)"
-                                AppLogger.e("ALAC_LOOP", "Write Error: $res")
-                                writeFailed = true
-                                break
+                    val outputTrack = checkNotNull(audioTrack)
+                    val target = preferredUsb
+                    if (target != null) {
+                        check(outputTrack.setPreferredDevice(target)) { "USB output device is unavailable" }
+                        outputTrack.addOnRoutingChangedListener({ routing ->
+                            if (localSessionId == currentAlacSessionId && !alacStopRequested) {
+                                BitPerfectStatus.isActive = routing.routedDevice?.id == target.id &&
+                                    runCatching { am.getPreferredMixerAttributes(mediaAttributes, target) == exactBp }
+                                        .getOrDefault(false)
+                                BitPerfectStatus.mode = if (BitPerfectStatus.isActive) "USB · BIT-PERFECT" else "SYSTEM MIXER"
                             }
-                            if (res == 0) {
-                                Thread.sleep(1)
+                        }, mainHandler)
+                    }
+                    BitPerfectStatus.sampleRate = sr
+                    BitPerfectStatus.bitDepth = bitDepth
+                    BitPerfectStatus.isActive = false
+                    BitPerfectStatus.mode = if (requested && target == null) "USB · SYSTEM MIXER (FORMAT UNAVAILABLE)" else "SYSTEM MIXER"
+
+                    // 6. 再生開始（シーク時に一時停止維持も可）
+                    if (startPaused) {
+                        outputTrack.play()
+                        outputTrack.pause()
+                        alacPaused = true
+                        alacState = AlacPlaybackState.PAUSED
+                    } else {
+                        outputTrack.play()
+                        alacState = AlacPlaybackState.PLAYING
+                    }
+                    invalidatePlayerState(seekDiscontinuity = startOffsetMs > 0L)
+                    AppLogger.i(
+                        "ALAC_LOOP_ENTER",
+                        "localSessionId=$localSessionId, currentAlacSessionId=$currentAlacSessionId, " +
+                            "alacPaused=$alacPaused, alacStopRequested=$alacStopRequested, startOffsetMs=$startOffsetMs, " +
+                            "preferred=${preferredUsb != null}"
+                    )
+
+                    run {
+                        // PCM frames must stay byte-aligned. 8192-byte reads are
+                        // not a multiple of a 6-byte 24-bit stereo frame, which
+                        // made every buffer start mid-sample and produced constant
+                        // crackle. Read into a frame-aligned accumulator and only
+                        // hand complete frames to AudioTrack.
+                        val frameBytes = ((bitDepth + 7) / 8) * 2
+                        val buffer = ByteArray(frameBytes * 4096)
+                        val pcm = ByteBuffer.allocateDirect(buffer.size)
+                        var lastProgressAt = android.os.SystemClock.elapsedRealtime()
+                        var lastPcmAt = lastProgressAt
+                        var lastPlayedFrames = 0L
+                        var routeConfirmed = false
+                        var filled = 0
+                        var writeFailed = false
+                        while (!alacStopRequested && localSessionId == currentAlacSessionId) {
+                            if (alacPaused) {
+                                if (outputTrack.playState == AudioTrack.PLAYSTATE_PLAYING) outputTrack.pause()
+                                lastProgressAt = android.os.SystemClock.elapsedRealtime()
+                                lastPcmAt = lastProgressAt
+                                Thread.sleep(10)
+                                continue
+                            } else {
+                                if (outputTrack.playState == AudioTrack.PLAYSTATE_PAUSED) outputTrack.play()
+                            }
+
+                            val read = if (filled >= frameBytes) 0 else try {
+                                Os.read(pcmInput, buffer, filled, buffer.size - filled)
+                            } catch (e: ErrnoException) {
+                                if (e.errno == OsConstants.EAGAIN) 0 else throw e
+                            }
+                            if (read > 0) {
+                                filled += read
+                                lastPcmAt = android.os.SystemClock.elapsedRealtime()
+                            } else if (filled < frameBytes) {
+                                val session = checkNotNull(ffSession)
+                                if (session.state.name in setOf("COMPLETED", "FAILED")) {
+                                    exitReason = if (session.returnCode?.value == 0) "pcm_eof" else "pcm_decoder_failed"
+                                    break
+                                }
+                                if (android.os.SystemClock.elapsedRealtime() - lastPcmAt >= 5_000L) {
+                                    exitReason = "pcm_decoder_stalled"
+                                    break
+                                }
+                                Thread.sleep(5)
                                 continue
                             }
-                            offset += res
-                            totalWritten += res
-                            val bytesPerFrame = frameBytes.toLong()
-                            ffmpegPositionMs = startOffsetMs + (totalWritten * 1000L) / (sr * bytesPerFrame)
-                        }
-                        if (writeCount == 0) {
-                            AppLogger.i(
-                                "ALAC_FIRST_WRITE",
-                                "requested=$chunkBytes, writeResult=$offset, playState=${audioTrack.playState}"
-                            )
-                        }
-                        if (writeFailed) break
+                            val frames = filled / frameBytes
+                            if (frames <= 0) continue
+                            val chunkBytes = frames * frameBytes
 
-                        val leftover = filled - chunkBytes
-                        if (leftover > 0) System.arraycopy(buffer, chunkBytes, buffer, 0, leftover)
-                        filled = leftover
-                        writeCount++
-                    }
-                    if (exitReason == "unknown") {
-                        exitReason = when {
-                            alacStopRequested -> "stop_requested"
-                            localSessionId != currentAlacSessionId -> "session_mismatch"
-                            else -> "loop_condition_false"
+                            if (writeCount == 0) {
+                                analyzeBytes(buffer, chunkBytes, "ALAC_FIRST_PCM")
+                            }
+                            feedBypassSpectrum(buffer, chunkBytes, sr, bitDepth)
+
+                            pcm.clear()
+                            pcm.put(buffer, 0, chunkBytes).flip()
+                            var offset = 0
+                            while (pcm.hasRemaining() && !alacStopRequested &&
+                                localSessionId == currentAlacSessionId && !alacPaused
+                            ) {
+                                val res = outputTrack.write(pcm, pcm.remaining(), AudioTrack.WRITE_NON_BLOCKING)
+                                if (res < 0) {
+                                    exitReason = "audiowrite_error(res=$res)"
+                                    writeFailed = true
+                                    break
+                                }
+                                offset += res
+                                totalWritten += res
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                val playedFrames = outputTrack.playbackHeadPosition.toLong() and 0xffffffffL
+                                if (playedFrames > lastPlayedFrames) {
+                                    lastPlayedFrames = playedFrames
+                                    playedPositionMs = startOffsetMs + playedFrames * 1000L / sr
+                                    ffmpegPositionMs = playedPositionMs
+                                    if (target == null || outputTrack.routedDevice?.id == target.id) {
+                                        lastProgressAt = now
+                                        routeConfirmed = target != null
+                                    }
+                                }
+                                if ((routeConfirmed && outputTrack.routedDevice?.id != target?.id) ||
+                                    now - lastProgressAt >= 2_500L
+                                ) {
+                                    exitReason = "audio_output_stalled_or_disconnected"
+                                    writeFailed = true
+                                    break
+                                }
+                                if (res == 0) Thread.sleep(5)
+                            }
+                            if (writeCount == 0) {
+                                AppLogger.i(
+                                    "ALAC_FIRST_WRITE",
+                                    "requested=$chunkBytes, writeResult=$offset, playState=${outputTrack.playState}"
+                                )
+                            }
+                            if (writeFailed) break
+
+                            val leftover = filled - offset
+                            if (leftover > 0) System.arraycopy(buffer, offset, buffer, 0, leftover)
+                            filled = leftover
+                            writeCount++
+                        }
+                        if (exitReason.startsWith("pcm_eof") && totalWritten > 0) {
+                            val writtenFrames = totalWritten / frameBytes
+                            val pendingFrames = (writtenFrames - lastPlayedFrames).coerceAtLeast(0)
+                            val drainDeadline = android.os.SystemClock.elapsedRealtime() +
+                                (pendingFrames * 1000L / sr + 500L).coerceIn(500L, 2_500L)
+                            while (!alacStopRequested && localSessionId == currentAlacSessionId && !alacPaused) {
+                                val playedFrames = outputTrack.playbackHeadPosition.toLong() and 0xffffffffL
+                                playedPositionMs = startOffsetMs + playedFrames * 1000L / sr
+                                if (target != null && outputTrack.routedDevice?.id != target.id) {
+                                    exitReason = "usb_route_lost_while_draining"
+                                    break
+                                }
+                                if (playedFrames >= writtenFrames) break
+                                if (android.os.SystemClock.elapsedRealtime() >= drainDeadline) {
+                                    if (target != null) exitReason = "usb_drain_stalled"
+                                    break
+                                }
+                                Thread.sleep(10)
+                            }
+                        }
+                        if (exitReason == "unknown") {
+                            exitReason = when {
+                                alacStopRequested -> "stop_requested"
+                                localSessionId != currentAlacSessionId -> "session_mismatch"
+                                else -> "loop_condition_false"
+                            }
                         }
                     }
+                } finally {
+                    runCatching { Os.close(pcmInput) }
                 }
             } catch (e: Exception) {
                 exitReason = "exception"
                 loopError = e
                 AppLogger.e("ALAC_LOOP", "Thread Error", e)
-                alacState = AlacPlaybackState.ERROR
+                if (localSessionId == currentAlacSessionId) alacState = AlacPlaybackState.ERROR
             } finally {
+                val reachedEnd = exitReason.startsWith("pcm_eof") && totalWritten > 0
+                val retry = preferredUsb != null && !reachedEnd && !alacStopRequested &&
+                    localSessionId == currentAlacSessionId
+                val paused = alacPaused
+                if (preferredUsb != null) {
+                    runCatching { audioTrack?.release() }
+                    audioTrack = null
+                    clearUsbPreference()
+                }
                 cleanupAlac(
                     localSessionId,
                     audioTrack,
@@ -874,8 +962,17 @@ class AudioPlaybackService : MediaSessionService() {
                     writeCount,
                     totalWritten,
                     exitReason,
-                    loopError
+                    loopError,
+                    recovering = retry,
                 )
+                if (retry) {
+                    mainHandler.post {
+                        if (localSessionId == currentAlacSessionId && !alacStopRequested) {
+                            AppLogger.w("BITPERFECT", "USB playback failed ($exitReason); resuming through the system mixer")
+                            startBypassPlayback(item, playedPositionMs, paused, forcePcmRate, allowUsb = false)
+                        }
+                    }
+                }
             }
         }.apply { name = "AlacThread"; start() }
     }
@@ -1032,7 +1129,8 @@ class AudioPlaybackService : MediaSessionService() {
         writes: Int,
         bytes: Long,
         exitReason: String,
-        error: Throwable?
+        error: Throwable?,
+        recovering: Boolean,
     ) {
         val sessionMismatch = sessionId != currentAlacSessionId
         AppLogger.i(
@@ -1052,29 +1150,16 @@ class AudioPlaybackService : MediaSessionService() {
         try { tempInput?.delete() } catch (_: Exception) {}
         try { track?.stop(); track?.release() } catch (_: Exception) {}
 
-        // USB DACのプリファードミキサー属性を解除(後続のExoPlayer再生が誤った形式で固定されないように)
-        try {
-            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val usb = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                .find { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
-            if (usb != null) {
-                am.clearPreferredMixerAttributes(
-                    PlatformAudioAttributes.Builder().setUsage(PlatformAudioAttributes.USAGE_MEDIA).build(),
-                    usb
-                )
-            }
-        } catch (_: Exception) {}
-
         // セッションが一致する場合のみ、共有状態を戻す
         if (sessionId == currentAlacSessionId) {
-            val naturalEnd = exitReason != "stop_requested" && exitReason != "session_mismatch"
+            val naturalEnd = !alacStopRequested && exitReason.startsWith("pcm_eof") && bytes > 0
             if (naturalEnd) {
                 // 自然終了: 先に STATE_ENDED を通知 → Media3 が次曲送り実行
                 invalidatePlayerState(forcedState = Player.STATE_ENDED, forcedIsPlaying = false)
             }
-            alacState = AlacPlaybackState.IDLE
+            alacState = if (recovering) AlacPlaybackState.PREPARING else AlacPlaybackState.IDLE
             BitPerfectStatus.isActive = false
-            BitPerfectStatus.mode = "DIRECT"
+            BitPerfectStatus.mode = "SYSTEM MIXER"
             BitPerfectStatus.sampleRate = 0
             BitPerfectStatus.bitDepth = 0
             invalidatePlayerState()

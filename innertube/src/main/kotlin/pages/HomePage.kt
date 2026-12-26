@@ -28,25 +28,18 @@ data class HomePage(
     ) {
         companion object {
             fun fromMusicCarouselShelfRenderer(renderer: MusicCarouselShelfRenderer): Section? {
-                val cards = renderer.contents.mapNotNull {
-                    it.musicTwoRowItemRenderer
-                }.mapNotNull {
-                    fromMusicTwoRowItemRenderer(it)
+                val items = renderer.contents.mapNotNull { content ->
+                    content.musicTwoRowItemRenderer?.let(::fromMusicTwoRowItemRenderer)
+                        ?: content.musicResponsiveListItemRenderer?.let(::fromMusicResponsiveListItemRenderer)
                 }
-                // Quick picks (and similar shelves) are made of list rows, not cards. They used to be dropped.
-                val rows = if (cards.isEmpty()) renderer.contents.mapNotNull {
-                    it.musicResponsiveListItemRenderer
-                }.mapNotNull {
-                    fromMusicResponsiveListItemRenderer(it)
-                } else emptyList()
-                val items: List<YTItem> = cards.ifEmpty { rows }.ifEmpty { return null }
+                if (items.isEmpty()) return null
                 return Section(
                     title = renderer.header?.musicCarouselShelfBasicHeaderRenderer?.title?.runs?.firstOrNull()?.text ?: return null,
                     label = renderer.header.musicCarouselShelfBasicHeaderRenderer.strapline?.runs?.firstOrNull()?.text,
                     thumbnail = renderer.header.musicCarouselShelfBasicHeaderRenderer.thumbnail?.musicThumbnailRenderer?.getThumbnailUrl(),
                     endpoint = renderer.header.musicCarouselShelfBasicHeaderRenderer.moreContentButton?.buttonRenderer?.navigationEndpoint?.browseEndpoint,
                     items = items,
-                    isList = cards.isEmpty() && rows.isNotEmpty(),
+                    isList = renderer.contents.none { it.musicTwoRowItemRenderer != null },
                 )
             }
 

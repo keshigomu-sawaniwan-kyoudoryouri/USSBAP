@@ -506,7 +506,21 @@ class PlayerModel: ObservableObject {
         }
 
     internal val dspEnabled: Boolean
-        get() = eqEnabled || aiRestorationEnabled
+        get() = eqApplied || aiRestorationStatus == AIRestorationStatus.active
+
+    var usbBitPerfectEnabled: Boolean
+        get() = _usbBitPerfectEnabled.wrappedValue
+        set(newValue) {
+            val oldValue = this.usbBitPerfectEnabled
+            objectWillChange.send()
+            _usbBitPerfectEnabled.wrappedValue = newValue
+            if (!suppresssideeffects) {
+                if (oldValue != usbBitPerfectEnabled) {
+                    sharedPlayerBridge?.setUsbBitPerfectEnabled(usbBitPerfectEnabled)
+                }
+            }
+        }
+    var _usbBitPerfectEnabled: skip.model.Published<Boolean> = skip.model.Published(false)
 
     internal var outputTitle: String
         get() = _outputTitle.wrappedValue
@@ -1106,9 +1120,18 @@ class PlayerModel: ObservableObject {
         usesPlayerItemPlayback = usesPlayerItem
     }
 
-    fun didUpdateAIRestoration(active: Boolean, inferenceMs: Double) {
-        aiRestorationStatus = if (active) AIRestorationStatus.active else AIRestorationStatus.bypassed
+    internal var aiInferenceCount: Long
+        get() = _aiInferenceCount.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _aiInferenceCount.wrappedValue = newValue
+        }
+    internal var _aiInferenceCount: skip.model.Published<Long> = skip.model.Published(0)
+
+    fun didUpdateAIRestoration(active: Boolean, inferenceMs: Double, inferenceCount: Long = 0, unavailable: Boolean = false) {
+        aiRestorationStatus = if (unavailable) AIRestorationStatus.unavailable else (if (active) AIRestorationStatus.active else AIRestorationStatus.bypassed)
         aiInferenceMs = inferenceMs
+        aiInferenceCount = inferenceCount
     }
 
     fun didUpdateEQ(applied: Boolean) {

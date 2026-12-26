@@ -401,13 +401,15 @@ public struct AccountMix: Identifiable, Equatable, Sendable {
     public let thumbnailURL: String?
 
     public let fromHomeFeed: Bool
+    public let shelfTitle: String?
 
-    public init(id: String, title: String, subtitle: String, thumbnailURL: String?, fromHomeFeed: Bool = false) {
+    public init(id: String, title: String, subtitle: String, thumbnailURL: String?, fromHomeFeed: Bool = false, shelfTitle: String? = nil) {
         self.id = id
         self.title = title
         self.subtitle = subtitle
         self.thumbnailURL = thumbnailURL
         self.fromHomeFeed = fromHomeFeed
+        self.shelfTitle = shelfTitle
     }
 }
 

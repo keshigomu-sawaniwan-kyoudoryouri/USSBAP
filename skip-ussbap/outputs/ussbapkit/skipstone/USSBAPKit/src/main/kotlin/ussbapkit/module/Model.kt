@@ -706,18 +706,20 @@ class AccountMix: Identifiable<String> {
     val thumbnailURL: String?
 
     val fromHomeFeed: Boolean
+    val shelfTitle: String?
 
-    constructor(id: String, title: String, subtitle: String, thumbnailURL: String?, fromHomeFeed: Boolean = false) {
+    constructor(id: String, title: String, subtitle: String, thumbnailURL: String?, fromHomeFeed: Boolean = false, shelfTitle: String? = null) {
         this.id = id
         this.title = title
         this.subtitle = subtitle
         this.thumbnailURL = thumbnailURL
         this.fromHomeFeed = fromHomeFeed
+        this.shelfTitle = shelfTitle
     }
 
     override fun equals(other: Any?): Boolean {
         if (other !is AccountMix) return false
-        return id == other.id && title == other.title && subtitle == other.subtitle && thumbnailURL == other.thumbnailURL && fromHomeFeed == other.fromHomeFeed
+        return id == other.id && title == other.title && subtitle == other.subtitle && thumbnailURL == other.thumbnailURL && fromHomeFeed == other.fromHomeFeed && shelfTitle == other.shelfTitle
     }
 
     @androidx.annotation.Keep

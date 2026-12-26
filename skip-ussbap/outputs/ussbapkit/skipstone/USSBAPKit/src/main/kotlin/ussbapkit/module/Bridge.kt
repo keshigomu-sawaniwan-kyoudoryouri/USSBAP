@@ -136,6 +136,8 @@ open class PlayerBridge {
 
     // MARK: Audio settings
 
+    open fun setUsbBitPerfectEnabled(enabled: Boolean) = Unit
+
     open fun setAIEnabled(enabled: Boolean) = Unit
 
     open fun setAIStrength(strength: Double) = Unit

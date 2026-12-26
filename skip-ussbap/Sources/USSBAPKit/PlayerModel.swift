@@ -154,7 +154,15 @@ public final class PlayerModel: ObservableObject {
     }
 
     var dspEnabled: Bool {
-        eqEnabled || aiRestorationEnabled
+        eqApplied || aiRestorationStatus == .active
+    }
+
+    @Published public var usbBitPerfectEnabled = false {
+        didSet {
+            if oldValue != usbBitPerfectEnabled {
+                sharedPlayerBridge?.setUsbBitPerfectEnabled(usbBitPerfectEnabled)
+            }
+        }
     }
 
     @Published private(set) var outputTitle = "OUTPUT"
@@ -664,9 +672,12 @@ public final class PlayerModel: ObservableObject {
         usesPlayerItemPlayback = usesPlayerItem
     }
 
-    public func didUpdateAIRestoration(active: Bool, inferenceMs: Double) {
-        aiRestorationStatus = active ? .active : .bypassed
+    @Published private(set) var aiInferenceCount: Int64 = 0
+
+    public func didUpdateAIRestoration(active: Bool, inferenceMs: Double, inferenceCount: Int64 = 0, unavailable: Bool = false) {
+        aiRestorationStatus = unavailable ? .unavailable : (active ? .active : .bypassed)
         aiInferenceMs = inferenceMs
+        aiInferenceCount = inferenceCount
     }
 
     public func didUpdateEQ(applied: Bool) {

@@ -1003,9 +1003,10 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                         AccountMix(
                             id = mix.playlistId,
                             title = mix.title,
-                            subtitle = mix.subtitle ?: "ライブラリ",
+                            subtitle = mix.subtitle ?: if (mix.fromHomeFeed) "" else "ライブラリ",
                             thumbnailURL = mix.thumbnailUrl.takeIf { it.isNotBlank() },
                             fromHomeFeed = mix.fromHomeFeed,
+                            shelfTitle = mix.shelfTitle,
                         )
                     }
                     mainHandler.post {
@@ -1057,8 +1058,14 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
 
     override fun playAccountMix(mix: AccountMix) {
         playAccountContent(emptyMessage = "「${mix.title}」の曲を取得できませんでした") {
-            val seedId = mix.id.removePrefix("RDAMVM")
-            if (mix.id.startsWith("RDAMVM") && seedId.length == 11) {
+            if (mix.id.startsWith("video:")) {
+                val videoId = mix.id.removePrefix("video:")
+                return@playAccountContent YouTube.queue(videoIds = listOf(videoId), authenticated = true)
+                    .getOrThrow()
+            }
+
+            val seedId = if (mix.id.startsWith("RDAMVM")) mix.id.removePrefix("RDAMVM") else mix.id.removePrefix("RDAMV")
+            if (mix.id.startsWith("RDAMV") && seedId.length == 11) {
                 val radio = YouTube.next(com.jin.bitperfect.innertube.models.WatchEndpoint(
                     videoId = seedId, playlistId = mix.id,
                 )).getOrNull()?.items?.filterIsInstance<SongItem>().orEmpty()
@@ -1671,11 +1678,16 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     // Audio settings
     // ------------------------------------------------------------------
 
+    override fun setUsbBitPerfectEnabled(enabled: Boolean) {
+        context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("usb_bit_perfect", enabled).apply()
+    }
+
     override fun setAIEnabled(enabled: Boolean) {
         DauControl.userEnabled.set(enabled)
         context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
             .edit().putBoolean("stream_dau_enabled", enabled).apply()
-        mainHandler.post { PlayerModel.shared.didUpdateAIRestoration(enabled && DauControl.streamingActive.get(), DauControl.processingMs.toDouble()) }
+        mainHandler.post { pushDauStatus(controller?.isPlaying == true) }
     }
 
     override fun setAIStrength(strength: Double) {
@@ -1747,7 +1759,22 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                 isBuffering = c.playbackState == Player.STATE_BUFFERING
             )
             PlayerModel.shared.didUpdateQueue(queue.let { skip.lib.Array(it) })
+            pushDauStatus(c.isPlaying)
+            pushOutputInfo()
         }
+    }
+
+    private fun pushDauStatus(playing: Boolean) {
+        val recentWork = DauControl.lastCompletedAtMs > 0 &&
+            android.os.SystemClock.elapsedRealtime() - DauControl.lastCompletedAtMs < 2_000
+        val active = playing && DauControl.active && DauControl.inferenceActive && recentWork
+        PlayerModel.shared.didUpdateAIRestoration(
+            active = active,
+            inferenceMs = if (active) DauControl.processingMs.toDouble() else 0.0,
+            inferenceCount = if (active && DauControl.modelVersion == DauControl.MODEL_V2)
+                DauControl.completedInferenceCount else 0L,
+            unavailable = DauControl.userEnabled.get() && DauControl.streamingActive.get() && DauControl.lastError.isNotEmpty(),
+        )
     }
 
     private fun trackForMediaItem(item: MediaItem): Track? {
@@ -1798,9 +1825,6 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     }
 
     private fun pushOutputInfo() {
-        // The bit-perfect HAL is gone: everything plays through the Android
-        // system mixer, so when a USB DAC is attached the mixer resamples
-        // into whatever the DAC runs at. Reflect the real route honestly.
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val usbOutput = try {
             am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
@@ -1821,6 +1845,9 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             else -> "SPEAKER"
         }
         val line = when {
+            usbOutput != null && BitPerfectStatus.isActive -> "USB · BIT-PERFECT"
+            usbOutput != null && BitPerfectStatus.mode.contains("FORMAT UNAVAILABLE") ->
+                "USB · SYSTEM MIXER (FORMAT UNAVAILABLE)"
             usbConnected -> "USB · SYSTEM MIXER"
             else -> "SYSTEM OUTPUT"
         }
@@ -1854,7 +1881,9 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             PlayerModel.shared.eqEnabled = eqEnabled
             PlayerModel.shared.streamQuality = quality
             PlayerModel.shared.eqApplied = eqEnabled
-            PlayerModel.shared.didUpdateAIRestoration(dauEnabled && DauControl.streamingActive.get(), DauControl.processingMs.toDouble())
+            PlayerModel.shared.usbBitPerfectEnabled = context
+                .getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE).getBoolean("usb_bit_perfect", false)
+            pushDauStatus(controller?.isPlaying == true)
             PlayerModel.shared.didLoadRecommendationUseAccount(
                 context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
                     .getBoolean("recommend_use_account", false)

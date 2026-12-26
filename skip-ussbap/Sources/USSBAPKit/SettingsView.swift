@@ -280,12 +280,12 @@ struct PlaybackSettingsView: View {
                 .tracking(0.8)
                 .foregroundColor(Theme.secondaryText)
 
-            Text("SYSTEM AUDIO ROUTE")
+            Text(player.usbBitPerfectEnabled ? "USB BIT-PERFECT 優先" : "SYSTEM AUDIO ROUTE")
                 .font(.system(size: 18, weight: .bold, design: .monospaced))
                 .foregroundColor(.white)
                 .padding(.top, 2)
 
-            Text("Android の標準オーディオ経路")
+            Text("対応USB DACと形式が一致するステレオのロスレス音源で有効。次の曲から適用します。")
                 .font(.system(size: 11))
                 .foregroundColor(Theme.secondaryText)
                 .padding(.top, 2)
@@ -295,6 +295,8 @@ struct PlaybackSettingsView: View {
                 .frame(height: 1)
                 .padding(.vertical, 10)
 
+            Toggle("USB DACのビットパーフェクト出力", isOn: $player.usbBitPerfectEnabled)
+                .tint(Theme.accent)
             infoRow("デバイス", player.outputDetail)
             infoRow("ACTIVE ROUTE", player.activeRouteText.uppercased())
             infoRow("出力レート", player.outputRateText)
@@ -397,7 +399,14 @@ struct PlaybackSettingsView: View {
             infoRow("MODEL", "DAU TEMPORAL")
             infoRow("PROCESSOR", player.aiStatusLabel)
             if player.aiRestorationStatus == .active {
-                infoRow("推論", String(format: "%.1f ms", player.aiInferenceMs))
+                infoRow("推論時間（平均）", String(format: "%.1f ms", player.aiInferenceMs))
+                if player.aiInferenceCount > 0 {
+                    infoRow("完了した推論", "\(player.aiInferenceCount) 回")
+                }
+            } else if player.aiRestorationEnabled {
+                Text("対応する圧縮音源を再生し、処理が始まると数値が表示されます。")
+                    .font(.system(size: 10))
+                    .foregroundColor(Theme.secondaryText)
             }
 
             Text("AI 補正または EQ オン中は SIGNAL DECK が PROCESSED になります。ビットパーフェクト表示は行いません。")
@@ -646,7 +655,7 @@ struct LicensesView: View {
             """)
 
             disclosureSection("3. AI DAU", """
-            DAU TEMPORAL は圧縮音源 (AAC / MP3 / YouTube) の高域を補正する DSP です。44.1 / 48 kHz のステレオまたはモノラルだけを対象とし、FLAC / WAV / ALAC は変更しません。EQ と同時に使う場合は AI の後段に EQ を適用します。
+            DAU TEMPORAL は圧縮音源 (AAC / MP3 / YouTube) の高域を補正する DSP です。44.1 / 48 kHz のステレオだけを対象とし、FLAC / WAV / ALAC は変更しません。EQ と同時に使う場合は AI の後段に EQ を適用します。
             """)
 
             disclosureSection("4. ビットパーフェクト判定", """
@@ -662,7 +671,7 @@ struct LicensesView: View {
             """)
 
             disclosureSection("6. iOS 版との違い", """
-            iOS 版の EQ はローカルとストリーミングの両方で使えますが、Android 版の DSP / EQ はストリーミング / 圧縮音源が対象です。USB DAC の排他制御や DIRECT USB モードは本アプリの Android 版では廃止しました。
+            iOS 版の EQ はローカルとストリーミングの両方で使えますが、Android 版の DSP / EQ はストリーミング / 圧縮音源が対象です。対応USB DACでは、再生設定からAndroidのビットパーフェクト出力を優先できます。
             """)
 
             Text("ソースコードと NOTICE: https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP")

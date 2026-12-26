@@ -15,6 +15,7 @@ data class AccountMix(
     val subtitle: String?,
     val thumbnailUrl: String,
     val fromHomeFeed: Boolean = false,
+    val shelfTitle: String? = null,
 )
 
 /**

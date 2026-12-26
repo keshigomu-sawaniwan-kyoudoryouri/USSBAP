@@ -174,6 +174,9 @@ open class PlayerBridge {
 
     // MARK: Audio settings
 
+    open func setUsbBitPerfectEnabled(_ enabled: Bool) {
+    }
+
     open func setAIEnabled(_ enabled: Bool) {
     }
 

@@ -1037,28 +1037,33 @@ object YouTube {
     suspend fun accountHomeFeed(): Result<List<AccountMix>> = runCatching {
         check(hasAccountSession()) { "YouTubeアカウントにログインしていません" }
         val page = home(maxContinuations = 3, authenticated = true).getOrThrow()
-        val songMixes = page.sections
-            .filter { it.title.equals("Song mixes", ignoreCase = true) || it.title == "曲のミックス" }
-            .flatMap { it.items }
-            .mapNotNull { item ->
-                val seed = when (item) {
-                    is SongItem -> item.id
+        page.sections.flatMap { section ->
+            val isSongMix = section.title.equals("Song mixes", ignoreCase = true) ||
+                section.title == "曲のミックス"
+            section.items.mapNotNull { item ->
+                val (id, subtitle) = when (item) {
+                    is SongItem -> {
+                        val id = if (isSongMix) "RDAMVM${item.id}" else "video:${item.id}"
+                        id to item.artists.joinToString(", ") { it.name }
+                    }
                     is PlaylistItem -> {
                         val id = (item.playEndpoint?.playlistId ?: item.id).removePrefix("VL")
-                        when {
-                            id.startsWith("RDAMVM") -> id.removePrefix("RDAMVM")
-                            id.startsWith("RDAMV") -> id.removePrefix("RDAMV")
-                            else -> null
-                        }
+                        id to item.author?.name
                     }
-                    else -> null
+                    is AlbumItem -> item.playlistId to item.artists.orEmpty().joinToString(", ") { it.name }
+                    else -> return@mapNotNull null
                 }
-                if (seed == null || !seed.matches(Regex("[A-Za-z0-9_-]{11}"))) return@mapNotNull null
-                AccountMix("RDAMVM$seed", item.title, "曲のミックス", item.thumbnail, fromHomeFeed = true)
+                if (id.isBlank() || item.title.isBlank()) return@mapNotNull null
+                AccountMix(
+                    playlistId = id,
+                    title = item.title,
+                    subtitle = subtitle?.takeIf { it.isNotBlank() },
+                    thumbnailUrl = item.thumbnail,
+                    fromHomeFeed = true,
+                    shelfTitle = section.title.ifBlank { "おすすめ" },
+                )
             }
-            .distinctBy { it.playlistId }
-            .take(20)
-        (songMixes + page.accountMixes()).distinctBy { it.playlistId }
+        }.distinctBy { it.shelfTitle to it.playlistId }
     }
 
     /** Fetch every page of a Library tab endpoint (playlists / albums etc.). */
