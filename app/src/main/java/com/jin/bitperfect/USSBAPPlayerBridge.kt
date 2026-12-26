@@ -989,7 +989,14 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         }
         mainHandler.post { PlayerModel.shared.didBeginAccountMixesLoad() }
         accountMixesJob = accountScope.launch {
-            val result = withContext(Dispatchers.IO) { YouTube.accountLibrary(limit = 40) }
+            val result = withContext(Dispatchers.IO) {
+                val library = YouTube.accountLibrary(limit = 40)
+                val songMixes = YouTube.accountSongMixes()
+                if (songMixes.isFailure) library else library.fold(
+                    onSuccess = { Result.success((songMixes.getOrThrow() + it).distinctBy { mix -> mix.playlistId }) },
+                    onFailure = { if (songMixes.getOrThrow().isEmpty()) library else songMixes },
+                )
+            }
             result.fold(
                 onSuccess = { mixes ->
                     val items = mixes.map { mix ->
@@ -1024,6 +1031,17 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
 
     override fun playAccountMix(mix: AccountMix) {
         playAccountContent(emptyMessage = "「${mix.title}」の曲を取得できませんでした") {
+            val seedId = mix.id.removePrefix("RDAMVM")
+            if (mix.id.startsWith("RDAMVM") && seedId.length == 11) {
+                val radio = YouTube.next(com.jin.bitperfect.innertube.models.WatchEndpoint(
+                    videoId = seedId, playlistId = mix.id,
+                )).getOrNull()?.items?.filterIsInstance<SongItem>().orEmpty()
+                val seed = radio.firstOrNull { it.id == seedId }
+                    ?: YouTube.queue(videoIds = listOf(seedId), authenticated = true)
+                        .getOrThrow().firstOrNull { it.id == seedId }
+                    ?: error("選んだ曲を取得できませんでした")
+                return@playAccountContent (listOf(seed) + radio).distinctBy { it.id }
+            }
             val queued = YouTube.queue(playlistId = mix.id, authenticated = true).getOrNull().orEmpty()
             if (queued.isNotEmpty()) {
                 queued

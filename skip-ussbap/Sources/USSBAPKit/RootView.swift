@@ -46,7 +46,7 @@ public enum AppTab: String, CaseIterable, Identifiable {
 public struct RootView: View {
     @StateObject private var player: PlayerModel = PlayerModel.shared
     @State private var tab: AppTab = .home
-    @State private var searchMode: SearchView.SearchMode = .local
+    @State private var searchMode: SearchView.SearchMode = PlayerModel.shared.searchStartsOnYouTube ? .youtube : .local
     @State private var showPlaybackSettings = false
     @State private var showSettings = false
 
@@ -96,6 +96,9 @@ public struct RootView: View {
         }
         .sheet(isPresented: $showPlaybackSettings) {
             PlaybackSettingsView(player: player)
+                .onChange(of: player.searchStartsOnYouTube) { value in
+                    searchMode = value ? .youtube : .local
+                }
         }
         .sheet(isPresented: $showSettings) {
             SettingsView(player: player)

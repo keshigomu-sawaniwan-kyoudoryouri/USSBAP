@@ -69,6 +69,10 @@ public final class PlayerModel: ObservableObject {
         }
     }
     /// Base font size (pt) for the lyrics view; adjustable in Settings.
+    @Published var searchStartsOnYouTube = UserDefaults.standard.bool(forKey: "searchStartsOnYouTube") {
+        didSet { UserDefaults.standard.set(searchStartsOnYouTube, forKey: "searchStartsOnYouTube") }
+    }
+
     @Published public var lyricsFontSize: Double = 15.0 {
         didSet {
             if oldValue != lyricsFontSize {

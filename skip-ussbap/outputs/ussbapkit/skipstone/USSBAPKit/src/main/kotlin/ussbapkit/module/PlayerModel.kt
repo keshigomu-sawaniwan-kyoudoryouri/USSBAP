@@ -336,6 +336,17 @@ class PlayerModel: ObservableObject {
         }
     internal var _repeatEnabled: skip.model.Published<Boolean> = skip.model.Published(false)
     /// Base font size (pt) for the lyrics view; adjustable in Settings.
+    internal var searchStartsOnYouTube: Boolean
+        get() = _searchStartsOnYouTube.wrappedValue
+        set(newValue) {
+            objectWillChange.send()
+            _searchStartsOnYouTube.wrappedValue = newValue
+            if (!suppresssideeffects) {
+                UserDefaults.standard.set(searchStartsOnYouTube, forKey = "searchStartsOnYouTube")
+            }
+        }
+    internal var _searchStartsOnYouTube: skip.model.Published<Boolean> = skip.model.Published(UserDefaults.standard.bool(forKey = "searchStartsOnYouTube"))
+
     var lyricsFontSize: Double
         get() = _lyricsFontSize.wrappedValue
         set(newValue) {

@@ -327,33 +327,17 @@ struct PlaybackSettingsView: View {
 
     private var lyricsSizeCard: some View {
         ShellCard {
-            Text("歌詞の文字サイズ")
-                .font(.system(size: 13, weight: .medium))
+            Text("表示")
+                .font(.headline)
                 .foregroundColor(.white)
-            HStack(spacing: 8) {
-                lyricsSizeButton(label: "小", size: 13.0)
-                lyricsSizeButton(label: "中", size: 15.0)
-                lyricsSizeButton(label: "大", size: 18.0)
-            }
+            Toggle("検索タブをYouTubeで開く", isOn: $player.searchStartsOnYouTube)
+            Text("歌詞の文字サイズ · \(Int(player.lyricsFontSize)) pt")
+                .foregroundColor(.white)
+            Slider(value: $player.lyricsFontSize, in: 13.0...54.0, step: 1.0)
+            Text("歌詞のプレビュー")
+                .font(.system(size: player.lyricsFontSize))
+                .foregroundColor(.white)
         }
-    }
-
-    private func lyricsSizeButton(label: String, size: Double) -> some View {
-        let selected = player.lyricsFontSize == size
-        return Button {
-            player.lyricsFontSize = size
-        } label: {
-            ZStack {
-                Capsule()
-                    .fill(selected ? Theme.accent : Theme.tabPill)
-                Text(label)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(selected ? Color.black : .white)
-            }
-            .frame(height: 30)
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.plain)
     }
 
     private var aiRestorationCard: some View {

@@ -498,43 +498,26 @@ internal class PlaybackSettingsView: View {
         get() {
             return ShellCard { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    Text(LocalizedStringKey(stringLiteral = "歌詞の文字サイズ"))
-                        .font(Font.system(size = 13.0, weight = Font.Weight.medium))
+                    Text(LocalizedStringKey(stringLiteral = "表示"))
+                        .font(Font.headline)
                         .foregroundColor(Color.white).Compose(composectx)
-                    HStack(spacing = 8.0) { ->
-                        ComposeBuilder { composectx: ComposeContext ->
-                            lyricsSizeButton(label = "小", size = 13.0).Compose(composectx)
-                            lyricsSizeButton(label = "中", size = 15.0).Compose(composectx)
-                            lyricsSizeButton(label = "大", size = 18.0).Compose(composectx)
-                            ComposeResult.ok
-                        }
-                    }.Compose(composectx)
+                    Toggle(LocalizedStringKey(stringLiteral = "検索タブをYouTubeで開く"), isOn = Binding({ _player.wrappedValue.searchStartsOnYouTube }, { it -> _player.wrappedValue.searchStartsOnYouTube = it })).Compose(composectx)
+                    Text({
+                        val str = LocalizedStringKey.StringInterpolation(literalCapacity = 0, interpolationCount = 0)
+                        str.appendLiteral("歌詞の文字サイズ · ")
+                        str.appendInterpolation(Int(player.lyricsFontSize))
+                        str.appendLiteral(" pt")
+                        LocalizedStringKey(stringInterpolation = str)
+                    }())
+                        .foregroundColor(Color.white).Compose(composectx)
+                    Slider(value = Binding({ _player.wrappedValue.lyricsFontSize }, { it -> _player.wrappedValue.lyricsFontSize = it }), in_ = 13.0..54.0, step = 1.0).Compose(composectx)
+                    Text(LocalizedStringKey(stringLiteral = "歌詞のプレビュー"))
+                        .font(Font.system(size = player.lyricsFontSize))
+                        .foregroundColor(Color.white).Compose(composectx)
                     ComposeResult.ok
                 }
             }
         }
-
-    private fun lyricsSizeButton(label: String, size: Double): View {
-        val selected = player.lyricsFontSize == size
-        return Button(action = { -> player.lyricsFontSize = size }, label = { ->
-            ComposeBuilder { composectx: ComposeContext ->
-                ZStack { ->
-                    ComposeBuilder { composectx: ComposeContext ->
-                        Capsule()
-                            .fill(if (selected) Theme.accent else Theme.tabPill).Compose(composectx)
-                        Text(label)
-                            .font(Font.system(size = 12.0, weight = Font.Weight.medium))
-                            .foregroundColor(if (selected) Color.black else Color.white).Compose(composectx)
-                        ComposeResult.ok
-                    }
-                }
-                .frame(height = 30.0)
-                .frame(maxWidth = Double.infinity).Compose(composectx)
-                ComposeResult.ok
-            }
-        })
-        .buttonStyle(PlainButtonStyle.plain)
-    }
 
     private val aiRestorationCard: View
         get() {

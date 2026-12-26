@@ -166,7 +166,8 @@ class RootView: View {
             }
             .sheet(isPresented = Binding({ _showPlaybackSettings.wrappedValue }, { it -> _showPlaybackSettings.wrappedValue = it })) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    PlaybackSettingsView(player = player).Compose(composectx)
+                    PlaybackSettingsView(player = player)
+                        .onChange(of = player.searchStartsOnYouTube) { value -> searchMode = if (value) SearchView.SearchMode.youtube else SearchView.SearchMode.local }.Compose(composectx)
                     ComposeResult.ok
                 }
             }
@@ -269,7 +270,7 @@ class RootView: View {
         return super.Evaluate(context, options)
     }
 
-    private constructor(player: PlayerModel = PlayerModel.shared, tab: AppTab = AppTab.home, searchMode: SearchView.SearchMode = SearchView.SearchMode.local, showPlaybackSettings: Boolean = false, showSettings: Boolean = false, privatep: Nothing? = null) {
+    private constructor(player: PlayerModel = PlayerModel.shared, tab: AppTab = AppTab.home, searchMode: SearchView.SearchMode = if (PlayerModel.shared.searchStartsOnYouTube) SearchView.SearchMode.youtube else SearchView.SearchMode.local, showPlaybackSettings: Boolean = false, showSettings: Boolean = false, privatep: Nothing? = null) {
         this._player = skip.ui.State(player)
         this._tab = skip.ui.State(tab)
         this._searchMode = skip.ui.State(searchMode)
