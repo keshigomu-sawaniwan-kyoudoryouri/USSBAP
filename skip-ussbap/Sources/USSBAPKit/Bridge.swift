@@ -33,6 +33,15 @@ open class PlayerBridge {
     open func playNext(_ track: Track) {
     }
 
+    open func jumpToQueueItem(at index: Int) {}
+    open func moveQueueItem(from index: Int, to destination: Int) {}
+    open func removeQueueItem(at index: Int) {}
+    open func undoQueueRemoval() {}
+    open func queueYouTube(_ video: YouTubeVideo, next: Bool) {}
+    open func saveYouTubeToPlaylist(_ video: YouTubeVideo, playlist: PlaylistSummary) {}
+    open func setAutoplayRelated(_ enabled: Bool) {}
+    open func setSleepTimer(minutes: Int) {}
+
     open func play(tracks: [Track], startingAt index: Int) {
     }
 
@@ -113,6 +122,19 @@ open class PlayerBridge {
 
     open func playLikedMusic() {
     }
+
+    open func searchCatalog(_ query: String, kind: String) {}
+    open func loadAccountMixPreview(_ mix: AccountMix, requireLogin: Bool = true) {}
+    open func setGaplessPreferred(_ enabled: Bool) {}
+    open func resumeOnSystemOutput() {}
+    open func loadSmartPlaylist(_ rule: String) {}
+    open func resumeAlbum(_ tracks: [Track]) {}
+    open func pinPlaylist(_ id: String, name: String) {}
+    open func saveSmartSnapshot(_ name: String, tracks: [Track]) {}
+    open func editPlaylistTracks(_ tracks: [Track], sourceID: String, targetID: String?, move: Bool) {}
+    open func exportBackup() {}
+    open func importBackup() {}
+    open func playAccountPreview(startingAt index: Int) {}
 
     open func playAccountMix(_ mix: AccountMix) {
     }

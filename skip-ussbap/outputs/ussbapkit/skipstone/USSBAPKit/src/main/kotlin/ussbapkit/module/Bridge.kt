@@ -31,6 +31,15 @@ open class PlayerBridge {
 
     open fun playNext(track: Track) = Unit
 
+    open fun jumpToQueueItem(at: Int) = Unit
+    open fun moveQueueItem(from: Int, to: Int) = Unit
+    open fun removeQueueItem(at: Int) = Unit
+    open fun undoQueueRemoval() = Unit
+    open fun queueYouTube(video: YouTubeVideo, next: Boolean) = Unit
+    open fun saveYouTubeToPlaylist(video: YouTubeVideo, playlist: PlaylistSummary) = Unit
+    open fun setAutoplayRelated(enabled: Boolean) = Unit
+    open fun setSleepTimer(minutes: Int) = Unit
+
     open fun play(tracks: Array<Track>, startingAt: Int) = Unit
 
     open fun playShuffled(tracks: Array<Track>) = Unit
@@ -86,6 +95,19 @@ open class PlayerBridge {
     open fun loadLikedMusic() = Unit
 
     open fun playLikedMusic() = Unit
+
+    open fun searchCatalog(query: String, kind: String) = Unit
+    open fun loadAccountMixPreview(mix: AccountMix, requireLogin: Boolean = true) = Unit
+    open fun setGaplessPreferred(enabled: Boolean) = Unit
+    open fun resumeOnSystemOutput() = Unit
+    open fun loadSmartPlaylist(rule: String) = Unit
+    open fun resumeAlbum(tracks: Array<Track>) = Unit
+    open fun pinPlaylist(id: String, name: String) = Unit
+    open fun saveSmartSnapshot(name: String, tracks: Array<Track>) = Unit
+    open fun editPlaylistTracks(tracks: Array<Track>, sourceID: String, targetID: String?, move: Boolean) = Unit
+    open fun exportBackup() = Unit
+    open fun importBackup() = Unit
+    open fun playAccountPreview(startingAt: Int) = Unit
 
     open fun playAccountMix(mix: AccountMix) = Unit
 

@@ -332,7 +332,7 @@ struct LibraryDetailView: View {
             case LibraryPage.songs?:
                 songList
             case LibraryPage.album(let name)?:
-                trackList(title: name, tracks: albums.first(where: { $0.name == name })?.tracks ?? [])
+                trackList(title: name, tracks: albums.first(where: { $0.name == name })?.tracks ?? [], canResumeAlbum: true)
             case LibraryPage.artist(let name)?:
                 trackList(title: name, tracks: artists.first(where: { $0.name == name })?.tracks ?? [])
             }
@@ -429,23 +429,61 @@ struct LibraryDetailView: View {
         trackList(title: "すべての曲", tracks: tracks)
     }
 
-    private func trackList(title: String, tracks: [Track]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    @State private var listSortRefresh: [String: String] = [:]
+
+    private func trackList(title: String, tracks: [Track], canResumeAlbum: Bool = false) -> some View {
+        let mode = listSortRefresh[title] ?? UserDefaults.standard.string(forKey: "librarySort." + title)
+        let sortedTracks: [Track]
+        switch mode {
+        case "title":
+            sortedTracks = tracks.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        case "artist":
+            sortedTracks = tracks.sorted {
+                if $0.artist == $1.artist {
+                    return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+                }
+                return $0.artist.localizedCaseInsensitiveCompare($1.artist) == .orderedAscending
+            }
+        default:
+            sortedTracks = tracks
+        }
+        return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 NeonPillButton(title: "すべて再生", height: 40.0) {
-                    player.play(tracks: tracks)
+                    player.play(tracks: sortedTracks)
                 }
                 NeonPillButton(title: "シャッフル再生", height: 40.0) {
-                    player.playShuffled(tracks: tracks)
+                    player.playShuffled(tracks: sortedTracks)
                 }
             }
-            listHeader("\(tracks.count) 曲")
+            if canResumeAlbum && !sortedTracks.isEmpty {
+                Button("続きから再生") { player.resumeAlbum(sortedTracks) }
+                    .foregroundColor(Theme.accent)
+                    .padding(.vertical, 6)
+            }
+            HStack {
+                listHeader("\(tracks.count) 曲")
+                Menu {
+                    Button("元の順序") { setSort("default", for: title) }
+                    Button("曲名") { setSort("title", for: title) }
+                    Button("アーティスト名") { setSort("artist", for: title) }
+                } label: {
+                    Label("並べ替え", systemImage: "arrow.up.arrow.down")
+                        .font(.system(size: 12))
+                        .foregroundColor(Theme.accent)
+                }
+            }
             VStack(spacing: 2) {
-                ForEach(tracks) { track in
-                    TrackRow(track: track, player: player, context: tracks)
+                ForEach(sortedTracks) { track in
+                    TrackRow(track: track, player: player, context: sortedTracks)
                 }
             }
         }
+    }
+
+    private func setSort(_ mode: String, for title: String) {
+        listSortRefresh[title] = mode
+        UserDefaults.standard.set(mode, forKey: "librarySort." + title)
     }
 
     private func listHeader(_ text: String) -> some View {
@@ -551,7 +589,7 @@ struct TrackRow: View {
                         .lineLimit(1)
                     Text(track.isStreaming
                          ? "YouTube · ストリーミング"
-                         : "\(track.artist) · \(track.sampleRateText)")
+                         : "\(track.artist) · \(track.isDownloaded ? "ダウンロード済み" : "端末内") · \(track.sampleRateText)")
                         .font(.system(size: 10))
                         .foregroundColor(Theme.secondaryText)
                         .lineLimit(1)

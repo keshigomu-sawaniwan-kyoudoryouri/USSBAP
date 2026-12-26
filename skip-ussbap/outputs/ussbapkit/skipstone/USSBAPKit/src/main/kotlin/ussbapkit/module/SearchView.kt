@@ -41,6 +41,80 @@ internal class SearchView: View {
             _youtubeQuery.wrappedValue = newValue
         }
     private var _youtubeQuery: skip.ui.State<String>
+    private var recentQueries: Array<String>
+        get() = _recentQueries.wrappedValue.sref({ this.recentQueries = it })
+        set(newValue) {
+            _recentQueries.wrappedValue = newValue.sref()
+        }
+    private var _recentQueries: skip.ui.State<Array<String>>
+    private var queueVideo: YouTubeVideo?
+        get() = _queueVideo.wrappedValue
+        set(newValue) {
+            _queueVideo.wrappedValue = newValue
+        }
+    private var _queueVideo: skip.ui.State<YouTubeVideo?> = skip.ui.State(null)
+    private var showVideoActions: Boolean
+        get() = _showVideoActions.wrappedValue
+        set(newValue) {
+            _showVideoActions.wrappedValue = newValue
+        }
+    private var _showVideoActions: skip.ui.State<Boolean>
+    private var showVideoPlaylists: Boolean
+        get() = _showVideoPlaylists.wrappedValue
+        set(newValue) {
+            _showVideoPlaylists.wrappedValue = newValue
+        }
+    private var _showVideoPlaylists: skip.ui.State<Boolean>
+    private var catalogFilter: SearchView.CatalogFilter
+        get() = _catalogFilter.wrappedValue
+        set(newValue) {
+            _catalogFilter.wrappedValue = newValue
+        }
+    private var _catalogFilter: skip.ui.State<SearchView.CatalogFilter>
+    private var catalogPreview: AccountMix?
+        get() = _catalogPreview.wrappedValue
+        set(newValue) {
+            _catalogPreview.wrappedValue = newValue
+        }
+    private var _catalogPreview: skip.ui.State<AccountMix?> = skip.ui.State(null)
+
+    @androidx.annotation.Keep
+    internal enum class CatalogFilter(override val rawValue: String, @Suppress("UNUSED_PARAMETER") unusedp: Nothing? = null): CaseIterable, Identifiable<String>, RawRepresentable<String> {
+        all("all"),
+        song("song"),
+        album("album"),
+        playlist("playlist"),
+        video("video");
+        override val id: String
+            get() = rawValue
+        internal val title: String
+            get() {
+                when (this) {
+                    SearchView.CatalogFilter.all -> return "すべて"
+                    SearchView.CatalogFilter.song -> return "曲"
+                    SearchView.CatalogFilter.album -> return "アルバム"
+                    SearchView.CatalogFilter.playlist -> return "リスト"
+                    SearchView.CatalogFilter.video -> return "動画"
+                }
+            }
+
+        @androidx.annotation.Keep
+        companion object: CaseIterableCompanion<SearchView.CatalogFilter> {
+            fun init(rawValue: String): SearchView.CatalogFilter? {
+                return when (rawValue) {
+                    "all" -> CatalogFilter.all
+                    "song" -> CatalogFilter.song
+                    "album" -> CatalogFilter.album
+                    "playlist" -> CatalogFilter.playlist
+                    "video" -> CatalogFilter.video
+                    else -> null
+                }
+            }
+
+            override val allCases: Array<SearchView.CatalogFilter>
+                get() = arrayOf(all, song, album, playlist, video)
+        }
+    }
     private var savedIDs: Set<String>
         get() = _savedIDs.wrappedValue.sref({ this.savedIDs = it })
         set(newValue) {
@@ -178,6 +252,24 @@ internal class SearchView: View {
         val rememberedyoutubeQuery by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<String>, Any>) { mutableStateOf(_youtubeQuery) }
         _youtubeQuery = rememberedyoutubeQuery
 
+        val rememberedrecentQueries by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Array<String>>, Any>) { mutableStateOf(_recentQueries) }
+        _recentQueries = rememberedrecentQueries
+
+        val rememberedqueueVideo by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<YouTubeVideo?>, Any>) { mutableStateOf(_queueVideo) }
+        _queueVideo = rememberedqueueVideo
+
+        val rememberedshowVideoActions by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showVideoActions) }
+        _showVideoActions = rememberedshowVideoActions
+
+        val rememberedshowVideoPlaylists by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showVideoPlaylists) }
+        _showVideoPlaylists = rememberedshowVideoPlaylists
+
+        val rememberedcatalogFilter by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<SearchView.CatalogFilter>, Any>) { mutableStateOf(_catalogFilter) }
+        _catalogFilter = rememberedcatalogFilter
+
+        val rememberedcatalogPreview by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<AccountMix?>, Any>) { mutableStateOf(_catalogPreview) }
+        _catalogPreview = rememberedcatalogPreview
+
         val rememberedsavedIDs by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Set<String>>, Any>) { mutableStateOf(_savedIDs) }
         _savedIDs = rememberedsavedIDs
 
@@ -228,6 +320,25 @@ internal class SearchView: View {
                                 ComposeBuilder { composectx: ComposeContext ->
                                     ytModePicker.Compose(composectx)
                                     searchField.Compose(composectx)
+                                    if (ytMode == SearchView.YouTubeSearchMode.normal) {
+                                        Picker(LocalizedStringKey(stringLiteral = "検索結果の種類"), selection = Binding({ _catalogFilter.wrappedValue }, { it -> _catalogFilter.wrappedValue = it })) { ->
+                                            ComposeBuilder { composectx: ComposeContext ->
+                                                ForEach(CatalogFilter.allCases) { filter ->
+                                                    ComposeBuilder { composectx: ComposeContext ->
+                                                        Text(filter.title).tag(filter).Compose(composectx)
+                                                        ComposeResult.ok
+                                                    }
+                                                }.Compose(composectx)
+                                                ComposeResult.ok
+                                            }
+                                        }
+                                        .pickerStyle(PickerStyle.segmented)
+                                        .onChange(of = catalogFilter) { _ ->
+                                            if (!trimmed.isEmpty) {
+                                                runSearch()
+                                            }
+                                        }.Compose(composectx)
+                                    }
                                     ComposeResult.ok
                                 }
                             }
@@ -249,6 +360,9 @@ internal class SearchView: View {
                                                 .foregroundColor(Theme.accent).Compose(composectx)
                                             localSection.Compose(composectx)
                                         } else {
+                                            if (trimmed.isEmpty) {
+                                                recentSearches.Compose(composectx)
+                                            }
                                             youtubeSection.Compose(composectx)
                                         }
                                         ComposeResult.ok
@@ -262,6 +376,62 @@ internal class SearchView: View {
                         }
                         .id(mode.rawValue).Compose(composectx)
                     }
+                    ComposeResult.ok
+                }
+            }
+            .confirmationDialog(LocalizedStringKey(stringLiteral = "曲の操作"), isPresented = Binding({ _showVideoActions.wrappedValue }, { it -> _showVideoActions.wrappedValue = it })) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    queueVideo?.let { video ->
+                        Button(LocalizedStringKey(stringLiteral = "次に再生")) { -> player.queueYouTube(video, next = true) }.Compose(composectx)
+                        Button(LocalizedStringKey(stringLiteral = "キューの最後に追加")) { -> player.queueYouTube(video, next = false) }.Compose(composectx)
+                        Button(LocalizedStringKey(stringLiteral = "プレイリストに追加")) { ->
+                            player.reloadPlaylists()
+                            showVideoPlaylists = true
+                        }.Compose(composectx)
+                        Button(LocalizedStringKey(stringLiteral = "ダウンロード")) { -> player.downloadYouTube(video, autoplay = false) }.Compose(composectx)
+                    }
+                    ComposeResult.ok
+                }
+            }
+            .sheet(isPresented = Binding({ _showVideoPlaylists.wrappedValue }, { it -> _showVideoPlaylists.wrappedValue = it })) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    VStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            DeckSectionTitle(text = "プレイリストに追加").Compose(composectx)
+                            if (player.playlists.isEmpty) {
+                                Text(LocalizedStringKey(stringLiteral = "プレイリストがありません")).foregroundColor(Theme.secondaryText).Compose(composectx)
+                            } else {
+                                ScrollView { ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        LazyVStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                                            ComposeBuilder { composectx: ComposeContext ->
+                                                ForEach(player.playlists) { playlist ->
+                                                    ComposeBuilder { composectx: ComposeContext ->
+                                                        Button(playlist.name) { ->
+                                                            queueVideo?.let { video ->
+                                                                player.saveYouTubeToPlaylist(video, playlist = playlist)
+                                                            }
+                                                            showVideoPlaylists = false
+                                                        }
+                                                        .foregroundColor(Color.white).Compose(composectx)
+                                                        ComposeResult.ok
+                                                    }
+                                                }.Compose(composectx)
+                                                ComposeResult.ok
+                                            }
+                                        }.Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }.Compose(composectx)
+                            }
+                            Button(LocalizedStringKey(stringLiteral = "閉じる")) { -> showVideoPlaylists = false }
+                                .foregroundColor(Theme.accent).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .padding(16.0)
+                    .frame(maxWidth = Double.infinity, maxHeight = Double.infinity, alignment = Alignment.topLeading)
+                    .background(Theme.background).Compose(composectx)
                     ComposeResult.ok
                 }
             }
@@ -381,11 +551,60 @@ internal class SearchView: View {
             return
         }
         searchFocused = false
+        recentQueries = Array((arrayOf(trimmed) + recentQueries.filter { it -> it != trimmed }).prefix(12))
+        UserDefaults.standard.set(recentQueries.joined(separator = "\n"), forKey = "recentYouTubeSearches")
+        if (ytMode == SearchView.YouTubeSearchMode.normal && catalogFilter != SearchView.CatalogFilter.video) {
+            player.searchCatalog(trimmed, kind = catalogFilter.rawValue)
+            return
+        }
         when (ytMode) {
             SearchView.YouTubeSearchMode.normal, SearchView.YouTubeSearchMode.artist -> player.searchYouTube(trimmed, mode = ytMode.bridgeMode)
             SearchView.YouTubeSearchMode.presenting -> player.searchYouTubePlaylists(trimmed)
         }
     }
+
+    private val recentSearches: View
+        get() {
+            return VStack(alignment = HorizontalAlignment.leading, spacing = 8.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    if (!recentQueries.isEmpty) {
+                        DeckSectionTitle(text = "最近の検索").Compose(composectx)
+                    }
+                    ForEach(recentQueries, id = { it }) { term ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            HStack { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Button(term) { ->
+                                        youtubeQuery = term
+                                        runSearch()
+                                    }
+                                    .foregroundColor(Color.white).Compose(composectx)
+                                    Spacer().Compose(composectx)
+                                    Button(action = { ->
+                                        recentQueries.removeAll { it -> it == term }
+                                        UserDefaults.standard.set(recentQueries.joined(separator = "\n"), forKey = "recentYouTubeSearches")
+                                    }) { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Image(systemName = "xmark").foregroundColor(Theme.secondaryText).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }
+                                    .accessibilityLabel({
+                                        val str = LocalizedStringKey.StringInterpolation(literalCapacity = 0, interpolationCount = 0)
+                                        str.appendInterpolation(term)
+                                        str.appendLiteral(" を履歴から削除")
+                                        LocalizedStringKey(stringInterpolation = str)
+                                    }()).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+        }
 
     // MARK: YouTube search mode
 
@@ -449,10 +668,110 @@ internal class SearchView: View {
 
     private val youtubeSection: View
         get() {
-            return if (ytMode == SearchView.YouTubeSearchMode.presenting) {
+            return if (ytMode == SearchView.YouTubeSearchMode.normal && catalogFilter != SearchView.CatalogFilter.video) {
+                catalogSection
+            } else if (ytMode == SearchView.YouTubeSearchMode.presenting) {
                 presentingSection
             } else {
                 youtubeVideoSection
+            }
+        }
+
+    private val catalogSection: View
+        get() {
+            return LazyVStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    if (trimmed == player.catalogQuery && catalogFilter.rawValue == player.catalogKind) {
+                        if (player.catalogLoading) {
+                            ProgressView(LocalizedStringKey(stringLiteral = "検索中…")).Compose(composectx)
+                        } else {
+                            val matchtarget_0 = player.catalogError
+                            if (matchtarget_0 != null) {
+                                val error = matchtarget_0
+                                Text(error).foregroundColor(Theme.alert).Compose(composectx)
+                            } else if (player.catalogResults.isEmpty) {
+                                Text(LocalizedStringKey(stringLiteral = "該当する結果がありません")).foregroundColor(Theme.secondaryText).Compose(composectx)
+                            } else {
+                                ForEach(player.catalogResults) { item ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        if (item.id.hasPrefix("video:")) {
+                                            youtubeCard(YouTubeVideo(id = String(item.id.dropFirst(6)), title = item.title, channel = item.subtitle, duration = 0, thumbnailURL = item.thumbnailURL)).Compose(composectx)
+                                        } else {
+                                            Button(action = { ->
+                                                catalogPreview = item
+                                                player.loadAccountMixPreview(item, requireLogin = false)
+                                            }) { ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    ShellCard { ->
+                                                        ComposeBuilder { composectx: ComposeContext ->
+                                                            Text(item.title).foregroundColor(Color.white).Compose(composectx)
+                                                            Text(item.subtitle).foregroundColor(Theme.secondaryText).Compose(composectx)
+                                                            ComposeResult.ok
+                                                        }
+                                                    }.Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
+                                            }
+                                            .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+                                        }
+                                        ComposeResult.ok
+                                    }
+                                }.Compose(composectx)
+                            }
+                        }
+                    }
+                    ComposeResult.ok
+                }
+            }
+            .sheet(item = Binding({ _catalogPreview.wrappedValue }, { it -> _catalogPreview.wrappedValue = it })) { item ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    VStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            HStack { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    DeckSectionTitle(text = item.title).Compose(composectx)
+                                    Button(LocalizedStringKey(stringLiteral = "閉じる")) { -> catalogPreview = null }.foregroundColor(Theme.accent).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                            if (player.accountPreviewLoading) {
+                                ProgressView(LocalizedStringKey(stringLiteral = "曲を読み込み中…")).Compose(composectx)
+                            } else {
+                                val matchtarget_1 = player.accountPreviewError
+                                if (matchtarget_1 != null) {
+                                    val error = matchtarget_1
+                                    Text(error).foregroundColor(Theme.alert).Compose(composectx)
+                                    Button(LocalizedStringKey(stringLiteral = "再読み込み")) { -> player.loadAccountMixPreview(item, requireLogin = false) }.Compose(composectx)
+                                } else {
+                                    Button(LocalizedStringKey(stringLiteral = "すべて再生")) { -> player.playAccountPreview(startingAt = 0) }
+                                        .foregroundColor(Theme.accent).Compose(composectx)
+                                    ScrollView { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            LazyVStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    ForEach(Array(player.accountPreview.enumerated()), id = { it.offset }) { (index, track) ->
+                                                        ComposeBuilder { composectx: ComposeContext ->
+                                                            Button(track.title) { -> player.playAccountPreview(startingAt = index) }
+                                                                .foregroundColor(Color.white).Compose(composectx)
+                                                            ComposeResult.ok
+                                                        }
+                                                    }.Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
+                                            }.Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }.Compose(composectx)
+                                }
+                            }
+                            ComposeResult.ok
+                        }
+                    }
+                    .padding(16.0)
+                    .frame(maxWidth = Double.infinity, maxHeight = Double.infinity, alignment = Alignment.topLeading)
+                    .background(Theme.background).Compose(composectx)
+                    ComposeResult.ok
+                }
             }
         }
 
@@ -518,12 +837,12 @@ internal class SearchView: View {
             ComposeBuilder { composectx: ComposeContext ->
                 HStack(alignment = VerticalAlignment.top, spacing = 11.0) { ->
                     ComposeBuilder { composectx: ComposeContext ->
-                        val matchtarget_0 = playlist.thumbnailURL
-                        if (matchtarget_0 != null) {
-                            val text = matchtarget_0
-                            val matchtarget_1 = (try { URL(string = text) } catch (_: NullReturnException) { null })
-                            if (matchtarget_1 != null) {
-                                val url = matchtarget_1
+                        val matchtarget_2 = playlist.thumbnailURL
+                        if (matchtarget_2 != null) {
+                            val text = matchtarget_2
+                            val matchtarget_3 = (try { URL(string = text) } catch (_: NullReturnException) { null })
+                            if (matchtarget_3 != null) {
+                                val url = matchtarget_3
                                 AsyncImage(url = url, scale = 1.0, content = { image ->
                                     ComposeBuilder { composectx: ComposeContext ->
                                         image.resizable().aspectRatio(contentMode = ContentMode.fill).Compose(composectx)
@@ -680,9 +999,9 @@ internal class SearchView: View {
                     }
                 }.Compose(composectx)
 
-                val matchtarget_2 = player.downloadProgress[video.id]
-                if (matchtarget_2 != null) {
-                    val progress = matchtarget_2
+                val matchtarget_4 = player.downloadProgress[video.id]
+                if (matchtarget_4 != null) {
+                    val progress = matchtarget_4
                     ProgressView(value = progress)
                         .tint(Theme.accent)
                         .padding(Edge.Set.top, 10.0).Compose(composectx)
@@ -708,7 +1027,18 @@ internal class SearchView: View {
                     HStack(spacing = 7.0) { ->
                         ComposeBuilder { composectx: ComposeContext ->
                             compactButton("再生", prominent = true) { -> player.streamYouTube(video) }.Compose(composectx)
-                            compactButton("ダウンロード") { -> player.downloadYouTube(video, autoplay = false) }.Compose(composectx)
+                            Button(action = { ->
+                                queueVideo = video
+                                showVideoActions = true
+                            }) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Image(systemName = "ellipsis")
+                                        .frame(width = 44.0, height = 44.0)
+                                        .foregroundColor(Theme.accent).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }
+                            .accessibilityLabel(LocalizedStringKey(stringLiteral = "曲の操作")).Compose(composectx)
                             ComposeResult.ok
                         }
                     }
@@ -723,12 +1053,12 @@ internal class SearchView: View {
         return Group { ->
             ComposeBuilder { composectx: ComposeContext ->
                 linvokeComposable l@{
-                    val matchtarget_3 = video.thumbnailURL
-                    if (matchtarget_3 != null) {
-                        val text = matchtarget_3
-                        val matchtarget_4 = (try { URL(string = text) } catch (_: NullReturnException) { null })
-                        if (matchtarget_4 != null) {
-                            val url = matchtarget_4
+                    val matchtarget_5 = video.thumbnailURL
+                    if (matchtarget_5 != null) {
+                        val text = matchtarget_5
+                        val matchtarget_6 = (try { URL(string = text) } catch (_: NullReturnException) { null })
+                        if (matchtarget_6 != null) {
+                            val url = matchtarget_6
                             return@l AsyncImage(url = url, scale = 1.0, content = { image ->
                                 ComposeBuilder { composectx: ComposeContext ->
                                     image.resizable().aspectRatio(contentMode = ContentMode.fill).Compose(composectx)
@@ -856,11 +1186,17 @@ internal class SearchView: View {
             .padding(Edge.Set.vertical, 40.0)
         }
 
-    private constructor(player: PlayerModel, mode: Binding<SearchView.SearchMode>, localQuery: String = "", youtubeQuery: String = "", savedIDs: Set<String> = setOf(), ytMode: SearchView.YouTubeSearchMode = SearchView.YouTubeSearchMode.normal, showForYou: Boolean = false, showYouTubeSearch: Boolean = false, showMusicMenu: Boolean = false, musicPage: SearchView.MusicPage = SearchView.MusicPage.home, privatep: Nothing? = null) {
+    private constructor(player: PlayerModel, mode: Binding<SearchView.SearchMode>, localQuery: String = "", youtubeQuery: String = "", recentQueries: Array<String> = (UserDefaults.standard.string(forKey = "recentYouTubeSearches") ?: "").split(separator = "\n").map { it -> String(it) }, queueVideo: YouTubeVideo? = null, showVideoActions: Boolean = false, showVideoPlaylists: Boolean = false, catalogFilter: SearchView.CatalogFilter = SearchView.CatalogFilter.all, catalogPreview: AccountMix? = null, savedIDs: Set<String> = setOf(), ytMode: SearchView.YouTubeSearchMode = SearchView.YouTubeSearchMode.normal, showForYou: Boolean = false, showYouTubeSearch: Boolean = false, showMusicMenu: Boolean = false, musicPage: SearchView.MusicPage = SearchView.MusicPage.home, privatep: Nothing? = null) {
         this._player = skip.ui.Bindable(player)
         this._mode = mode
         this._localQuery = skip.ui.State(localQuery)
         this._youtubeQuery = skip.ui.State(youtubeQuery)
+        this._recentQueries = skip.ui.State(recentQueries.sref())
+        this._queueVideo = skip.ui.State(queueVideo)
+        this._showVideoActions = skip.ui.State(showVideoActions)
+        this._showVideoPlaylists = skip.ui.State(showVideoPlaylists)
+        this._catalogFilter = skip.ui.State(catalogFilter)
+        this._catalogPreview = skip.ui.State(catalogPreview)
         this._savedIDs = skip.ui.State(savedIDs.sref())
         this._ytMode = skip.ui.State(ytMode)
         this._showForYou = skip.ui.State(showForYou)
@@ -874,6 +1210,8 @@ internal class SearchView: View {
 
     @androidx.annotation.Keep
     companion object {
+
+        internal fun CatalogFilter(rawValue: String): SearchView.CatalogFilter? = CatalogFilter.init(rawValue = rawValue)
 
         internal fun SearchMode(rawValue: String): SearchView.SearchMode? = SearchMode.init(rawValue = rawValue)
 

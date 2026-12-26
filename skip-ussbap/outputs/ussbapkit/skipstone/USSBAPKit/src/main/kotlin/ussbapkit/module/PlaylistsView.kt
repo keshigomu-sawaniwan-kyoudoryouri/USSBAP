@@ -49,18 +49,71 @@ internal class PlaylistsView: View {
             _renameTarget.wrappedValue = newValue.sref()
         }
     private var _renameTarget: skip.ui.State<PlaylistSummary?> = skip.ui.State(null)
+    private var smartRule: PlaylistsView.SmartRule?
+        get() = _smartRule.wrappedValue
+        set(newValue) {
+            _smartRule.wrappedValue = newValue
+        }
+    private var _smartRule: skip.ui.State<PlaylistsView.SmartRule?> = skip.ui.State(null)
+
+    @androidx.annotation.Keep
+    internal enum class SmartRule(override val rawValue: String, @Suppress("UNUSED_PARAMETER") unusedp: Nothing? = null): CaseIterable, Identifiable<String>, RawRepresentable<String> {
+        lossless("lossless"),
+        unheard("unheard"),
+        favoriteDownloads("favoriteDownloads"),
+        recent("recent"),
+        today("today"),
+        yesterday("yesterday");
+        override val id: String
+            get() = rawValue
+        internal val title: String
+            get() {
+                when (this) {
+                    PlaylistsView.SmartRule.lossless -> return "端末内のFLAC"
+                    PlaylistsView.SmartRule.unheard -> return "まだ聴いていない曲"
+                    PlaylistsView.SmartRule.favoriteDownloads -> return "よく聴くダウンロード"
+                    PlaylistsView.SmartRule.recent -> return "最近再生した曲"
+                    PlaylistsView.SmartRule.today -> return "今日聴いた曲"
+                    PlaylistsView.SmartRule.yesterday -> return "昨日聴いた曲"
+                }
+            }
+
+        @androidx.annotation.Keep
+        companion object: CaseIterableCompanion<PlaylistsView.SmartRule> {
+            fun init(rawValue: String): PlaylistsView.SmartRule? {
+                return when (rawValue) {
+                    "lossless" -> SmartRule.lossless
+                    "unheard" -> SmartRule.unheard
+                    "favoriteDownloads" -> SmartRule.favoriteDownloads
+                    "recent" -> SmartRule.recent
+                    "today" -> SmartRule.today
+                    "yesterday" -> SmartRule.yesterday
+                    else -> null
+                }
+            }
+
+            override val allCases: Array<PlaylistsView.SmartRule>
+                get() = arrayOf(lossless, unheard, favoriteDownloads, recent, today, yesterday)
+        }
+    }
 
     override fun body(): View {
         return ComposeBuilder { composectx: ComposeContext ->
             Group { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     linvokeComposable l@{
-                        val matchtarget_0 = selected
+                        val matchtarget_0 = smartRule
                         if (matchtarget_0 != null) {
-                            val selected = matchtarget_0
-                            return@l PlaylistDetailView(player = player, playlist = selected) { -> this.selected = null }.Compose(composectx)
+                            val rule = matchtarget_0
+                            return@l smartDetails(rule).Compose(composectx)
                         } else {
-                            return@l list.Compose(composectx)
+                            val matchtarget_1 = selected
+                            if (matchtarget_1 != null) {
+                                val selected = matchtarget_1
+                                return@l PlaylistDetailView(player = player, playlist = selected) { -> this.selected = null }.Compose(composectx)
+                            } else {
+                                return@l list.Compose(composectx)
+                            }
                         }
                     }
                     ComposeResult.ok
@@ -105,6 +158,9 @@ internal class PlaylistsView: View {
         val rememberedrenameTarget by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<PlaylistSummary?>, Any>) { mutableStateOf(_renameTarget) }
         _renameTarget = rememberedrenameTarget
 
+        val rememberedsmartRule by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<PlaylistsView.SmartRule?>, Any>) { mutableStateOf(_smartRule) }
+        _smartRule = rememberedsmartRule
+
         return super.Evaluate(context, options)
     }
 
@@ -135,6 +191,32 @@ internal class PlaylistsView: View {
                                 }
                             }.Compose(composectx)
 
+                            DeckSectionTitle(text = "スマートプレイリスト").Compose(composectx)
+                            ForEach(SmartRule.allCases) { rule ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Button(action = { ->
+                                        smartRule = rule
+                                        player.loadSmartPlaylist(rule.rawValue)
+                                    }) { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            HStack { ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    Text(rule.title).foregroundColor(Color.white).Compose(composectx)
+                                                    Spacer().Compose(composectx)
+                                                    Image(systemName = "chevron.right").foregroundColor(Theme.accent).Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
+                                            }
+                                            .padding(Edge.Set.vertical, 8.0).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }
+                                    .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+
+                            DeckSectionTitle(text = "マイプレイリスト").Compose(composectx)
                             if (player.playlists.isEmpty) {
                                 emptyCard.Compose(composectx)
                             } else {
@@ -156,6 +238,50 @@ internal class PlaylistsView: View {
             }
             .onAppear { -> player.reloadPlaylists() }
         }
+
+    private fun smartDetails(rule: PlaylistsView.SmartRule): View {
+        return ScrollView { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                LazyVStack(alignment = HorizontalAlignment.leading, spacing = 10.0) { ->
+                    ComposeBuilder { composectx: ComposeContext ->
+                        HStack { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                Button(LocalizedStringKey(stringLiteral = "戻る")) { -> smartRule = null }.foregroundColor(Theme.accent).Compose(composectx)
+                                Spacer().Compose(composectx)
+                                Button(LocalizedStringKey(stringLiteral = "更新")) { -> player.loadSmartPlaylist(rule.rawValue) }.foregroundColor(Theme.accent).Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }.Compose(composectx)
+                        DeckSectionTitle(text = rule.title).Compose(composectx)
+                        if (player.smartPlaylistLoading) {
+                            ProgressView().Compose(composectx)
+                        } else if (player.smartPlaylistTracks.isEmpty) {
+                            Text(LocalizedStringKey(stringLiteral = "条件に合う曲がありません")).foregroundColor(Theme.secondaryText).Compose(composectx)
+                        } else {
+                            HStack { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    NeonPillButton(title = "すべて再生", height = 40.0) { -> player.play(tracks = player.smartPlaylistTracks) }.Compose(composectx)
+                                    NeonPillButton(title = "シャッフル", height = 40.0) { -> player.playShuffled(tracks = player.smartPlaylistTracks) }.Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "この一覧をプレイリストに保存")) { -> player.saveSmartSnapshot(rule.title) }
+                                .foregroundColor(Theme.accent).Compose(composectx)
+                            ForEach(player.smartPlaylistTracks) { track ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    TrackRow(track = track, player = player, context = player.smartPlaylistTracks).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                        }
+                        ComposeResult.ok
+                    }
+                }
+                .padding(14.0).Compose(composectx)
+                ComposeResult.ok
+            }
+        }
+    }
 
     private val emptyCard: View
         get() {
@@ -236,6 +362,12 @@ internal class PlaylistsView: View {
         .buttonStyle(PlainButtonStyle.plain)
         .contextMenu { ->
             ComposeBuilder { composectx: ComposeContext ->
+                Button(action = { -> player.pinPlaylist(playlist) }, label = { ->
+                    ComposeBuilder { composectx: ComposeContext ->
+                        Label(LocalizedStringKey(stringLiteral = "ホーム画面に追加"), systemImage = "plus.app").Compose(composectx)
+                        ComposeResult.ok
+                    }
+                }).Compose(composectx)
                 Button(action = { -> renameTarget = playlist }, label = { ->
                     ComposeBuilder { composectx: ComposeContext ->
                         Label(LocalizedStringKey(stringLiteral = "名前を変更"), systemImage = "pencil").Compose(composectx)
@@ -263,15 +395,22 @@ internal class PlaylistsView: View {
         return Double(seed % 100) / 100.0
     }
 
-    private constructor(player: PlayerModel, showNewPlaylist: Boolean = false, newName: String = "", selected: PlaylistSummary? = null, renameTarget: PlaylistSummary? = null, privatep: Nothing? = null) {
+    private constructor(player: PlayerModel, showNewPlaylist: Boolean = false, newName: String = "", selected: PlaylistSummary? = null, renameTarget: PlaylistSummary? = null, smartRule: PlaylistsView.SmartRule? = null, privatep: Nothing? = null) {
         this._player = skip.ui.Bindable(player)
         this._showNewPlaylist = skip.ui.State(showNewPlaylist)
         this._newName = skip.ui.State(newName)
         this._selected = skip.ui.State(selected.sref())
         this._renameTarget = skip.ui.State(renameTarget.sref())
+        this._smartRule = skip.ui.State(smartRule)
     }
 
     constructor(player: PlayerModel): this(player = player, privatep = null) {
+    }
+
+    @androidx.annotation.Keep
+    companion object {
+
+        internal fun SmartRule(rawValue: String): PlaylistsView.SmartRule? = SmartRule.init(rawValue = rawValue)
     }
 }
 
@@ -299,6 +438,43 @@ internal class PlaylistDetailView: View {
             _barHidden.wrappedValue = newValue
         }
     private var _barHidden: skip.ui.State<Boolean>
+    private var isSelecting: Boolean
+        get() = _isSelecting.wrappedValue
+        set(newValue) {
+            _isSelecting.wrappedValue = newValue
+        }
+    private var _isSelecting: skip.ui.State<Boolean>
+    private var selectedIDs: Set<String>
+        get() = _selectedIDs.wrappedValue.sref({ this.selectedIDs = it })
+        set(newValue) {
+            _selectedIDs.wrappedValue = newValue.sref()
+        }
+    private var _selectedIDs: skip.ui.State<Set<String>>
+    private var showSelectionActions: Boolean
+        get() = _showSelectionActions.wrappedValue
+        set(newValue) {
+            _showSelectionActions.wrappedValue = newValue
+        }
+    private var _showSelectionActions: skip.ui.State<Boolean>
+    private var showTargetPlaylist: Boolean
+        get() = _showTargetPlaylist.wrappedValue
+        set(newValue) {
+            _showTargetPlaylist.wrappedValue = newValue
+        }
+    private var _showTargetPlaylist: skip.ui.State<Boolean>
+    private var moveSelection: Boolean
+        get() = _moveSelection.wrappedValue
+        set(newValue) {
+            _moveSelection.wrappedValue = newValue
+        }
+    private var _moveSelection: skip.ui.State<Boolean>
+
+    private fun finishSelection(target: PlaylistSummary?, move: Boolean) {
+        val selection = tracks.filter { it -> selectedIDs.contains(it.id) }
+        player.editPlaylistTracks(selection, source = playlist, target = target, move = move)
+        selectedIDs.removeAll()
+        isSelecting = false
+    }
 
     override fun body(): View {
         return ComposeBuilder { composectx: ComposeContext ->
@@ -320,9 +496,33 @@ internal class PlaylistDetailView: View {
                                             .font(Font.system(size = 10.0, design = Font.Design.monospaced))
                                             .foregroundColor(Theme.tertiaryText).Compose(composectx)
                                         Spacer().Compose(composectx)
+                                        Button(if (isSelecting) "完了" else "複数選択") { ->
+                                            isSelecting = !isSelecting
+                                            selectedIDs.removeAll()
+                                        }
+                                        .foregroundColor(Theme.accent).Compose(composectx)
                                         ComposeResult.ok
                                     }
                                 }.Compose(composectx)
+                                if (isSelecting) {
+                                    HStack { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Button(LocalizedStringKey(stringLiteral = "すべて選択")) { ->
+                                                selectedIDs = Set(tracks.map { it -> it.id })
+                                            }.Compose(composectx)
+                                            Spacer().Compose(composectx)
+                                            Button({
+                                                val str = LocalizedStringKey.StringInterpolation(literalCapacity = 0, interpolationCount = 0)
+                                                str.appendInterpolation(selectedIDs.count)
+                                                str.appendLiteral(" 曲を操作")
+                                                LocalizedStringKey(stringInterpolation = str)
+                                            }()) { -> showSelectionActions = true }
+                                                .disabled(selectedIDs.isEmpty).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }
+                                    .foregroundColor(Theme.accent).Compose(composectx)
+                                }
 
                                 HStack(spacing = 8.0) { ->
                                     ComposeBuilder { composectx: ComposeContext ->
@@ -354,29 +554,59 @@ internal class PlaylistDetailView: View {
                                     .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
                                 }
 
-                                ForEach(tracks) { track ->
-                                    ComposeBuilder { composectx: ComposeContext ->
-                                        HStack(spacing = 4.0) { ->
-                                            ComposeBuilder { composectx: ComposeContext ->
-                                                TrackRow(track = track, player = player, context = tracks).Compose(composectx)
-                                                Button(action = { ->
-                                                    player.remove(track, from = playlist) { -> load() }
-                                                }, label = { ->
-                                                    ComposeBuilder { composectx: ComposeContext ->
-                                                        Image(systemName = "minus.circle")
-                                                            .font(Font.system(size = 14.0, weight = Font.Weight.medium))
-                                                            .foregroundColor(Theme.tertiaryText)
-                                                            .padding(6.0).Compose(composectx)
-                                                        ComposeResult.ok
+                                if (isSelecting) {
+                                    ForEach(Array(tracks.enumerated()), id = { it.offset }) { (_, track) ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Button(action = { ->
+                                                if (selectedIDs.contains(track.id)) {
+                                                    selectedIDs.remove(track.id)
+                                                } else {
+                                                    selectedIDs.insert(track.id)
+                                                }
+                                            }) { ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    HStack { ->
+                                                        ComposeBuilder { composectx: ComposeContext ->
+                                                            Image(systemName = if (selectedIDs.contains(track.id)) "checkmark.circle.fill" else "circle")
+                                                                .foregroundColor(Theme.accent).Compose(composectx)
+                                                            Text(track.title).foregroundColor(Color.white).Compose(composectx)
+                                                            Spacer().Compose(composectx)
+                                                            ComposeResult.ok
+                                                        }
                                                     }
-                                                })
-                                                .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
-                                                ComposeResult.ok
+                                                    .padding(Edge.Set.vertical, 8.0).Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
                                             }
-                                        }.Compose(composectx)
-                                        ComposeResult.ok
-                                    }
-                                }.Compose(composectx)
+                                            .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }.Compose(composectx)
+                                } else {
+                                    ForEach(tracks) { track ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            HStack(spacing = 4.0) { ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    TrackRow(track = track, player = player, context = tracks).Compose(composectx)
+                                                    Button(action = { ->
+                                                        player.remove(track, from = playlist) { -> load() }
+                                                    }, label = { ->
+                                                        ComposeBuilder { composectx: ComposeContext ->
+                                                            Image(systemName = "minus.circle")
+                                                                .font(Font.system(size = 14.0, weight = Font.Weight.medium))
+                                                                .foregroundColor(Theme.tertiaryText)
+                                                                .padding(6.0).Compose(composectx)
+                                                            ComposeResult.ok
+                                                        }
+                                                    })
+                                                    .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
+                                            }.Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }.Compose(composectx)
+                                }
                             }
                             ComposeResult.ok
                         }
@@ -403,6 +633,49 @@ internal class PlaylistDetailView: View {
                     ComposeResult.ok
                 }
             }
+            .confirmationDialog(LocalizedStringKey(stringLiteral = "選択した曲の操作"), isPresented = Binding({ _showSelectionActions.wrappedValue }, { it -> _showSelectionActions.wrappedValue = it })) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    Button(LocalizedStringKey(stringLiteral = "別のプレイリストにコピー")) { ->
+                        moveSelection = false
+                        showTargetPlaylist = true
+                    }.Compose(composectx)
+                    Button(LocalizedStringKey(stringLiteral = "別のプレイリストに移動")) { ->
+                        moveSelection = true
+                        showTargetPlaylist = true
+                    }.Compose(composectx)
+                    Button(LocalizedStringKey(stringLiteral = "このプレイリストから削除"), role = ButtonRole.destructive) { -> finishSelection(target = null, move = true) }.Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .sheet(isPresented = Binding({ _showTargetPlaylist.wrappedValue }, { it -> _showTargetPlaylist.wrappedValue = it })) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    VStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            DeckSectionTitle(text = if (moveSelection) "移動先" else "コピー先").Compose(composectx)
+                            val targets = player.playlists.filter { it -> it.id != playlist.id }
+                            if (targets.isEmpty) {
+                                Text(LocalizedStringKey(stringLiteral = "ほかのプレイリストがありません")).foregroundColor(Theme.secondaryText).Compose(composectx)
+                            }
+                            ForEach(targets) { target ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Button(target.name) { ->
+                                        finishSelection(target = target, move = moveSelection)
+                                        showTargetPlaylist = false
+                                    }
+                                    .foregroundColor(Color.white).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "閉じる")) { -> showTargetPlaylist = false }.foregroundColor(Theme.accent).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .padding(16.0)
+                    .frame(maxWidth = Double.infinity, maxHeight = Double.infinity, alignment = Alignment.topLeading)
+                    .background(Theme.background).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
             .onAppear { -> load() }
             .onChange(of = player.playlists) { _ -> load() }.Compose(composectx)
         }
@@ -416,6 +689,21 @@ internal class PlaylistDetailView: View {
 
         val rememberedbarHidden by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_barHidden) }
         _barHidden = rememberedbarHidden
+
+        val rememberedisSelecting by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_isSelecting) }
+        _isSelecting = rememberedisSelecting
+
+        val rememberedselectedIDs by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Set<String>>, Any>) { mutableStateOf(_selectedIDs) }
+        _selectedIDs = rememberedselectedIDs
+
+        val rememberedshowSelectionActions by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showSelectionActions) }
+        _showSelectionActions = rememberedshowSelectionActions
+
+        val rememberedshowTargetPlaylist by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showTargetPlaylist) }
+        _showTargetPlaylist = rememberedshowTargetPlaylist
+
+        val rememberedmoveSelection by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_moveSelection) }
+        _moveSelection = rememberedmoveSelection
 
         return super.Evaluate(context, options)
     }
@@ -442,12 +730,17 @@ internal class PlaylistDetailView: View {
         player.tracks(in_ = playlist) { loaded -> tracks = loaded }
     }
 
-    private constructor(player: PlayerModel, playlist: PlaylistSummary, onBack: () -> Unit, tracks: Array<Track> = arrayOf(), barHidden: Boolean = false, privatep: Nothing? = null) {
+    private constructor(player: PlayerModel, playlist: PlaylistSummary, onBack: () -> Unit, tracks: Array<Track> = arrayOf(), barHidden: Boolean = false, isSelecting: Boolean = false, selectedIDs: Set<String> = setOf(), showSelectionActions: Boolean = false, showTargetPlaylist: Boolean = false, moveSelection: Boolean = false, privatep: Nothing? = null) {
         this._player = skip.ui.Bindable(player)
         this.playlist = playlist.sref()
         this.onBack = onBack
         this._tracks = skip.ui.State(tracks.sref())
         this._barHidden = skip.ui.State(barHidden)
+        this._isSelecting = skip.ui.State(isSelecting)
+        this._selectedIDs = skip.ui.State(selectedIDs.sref())
+        this._showSelectionActions = skip.ui.State(showSelectionActions)
+        this._showTargetPlaylist = skip.ui.State(showTargetPlaylist)
+        this._moveSelection = skip.ui.State(moveSelection)
     }
 
     constructor(player: PlayerModel, playlist: PlaylistSummary, onBack: () -> Unit): this(player = player, playlist = playlist, onBack = onBack, privatep = null) {

@@ -15,6 +15,85 @@ public final class PlayerModel: ObservableObject {
     @Published private(set) var recentTracks: [Track] = []
     @Published private(set) var playlists: [PlaylistSummary] = []
     @Published private(set) var queueTracks: [Track] = []
+    @Published private(set) var queueIndices: [Int] = []
+    @Published private(set) var queueCurrentIndex = -1
+    @Published private(set) var canUndoQueueRemoval = false
+    @Published private(set) var sleepTimerLabel: String?
+    @Published public var autoplayRelated = UserDefaults.standard.bool(forKey: "autoplayRelated") {
+        didSet {
+            if oldValue != autoplayRelated {
+                UserDefaults.standard.set(autoplayRelated, forKey: "autoplayRelated")
+                sharedPlayerBridge?.setAutoplayRelated(autoplayRelated)
+            }
+        }
+    }
+
+    func saveYouTubeToPlaylist(_ video: YouTubeVideo, playlist: PlaylistSummary) {
+        sharedPlayerBridge?.saveYouTubeToPlaylist(video, playlist: playlist)
+    }
+    @Published private(set) var accountPreview: [YouTubeVideo] = []
+    @Published private(set) var accountPreviewLoading = false
+    @Published private(set) var accountPreviewError: String?
+    private var accountPreviewID: String?
+
+    func jumpToQueueItem(at index: Int) { sharedPlayerBridge?.jumpToQueueItem(at: index) }
+    func moveQueueItem(from index: Int, to destination: Int) {
+        sharedPlayerBridge?.moveQueueItem(from: index, to: destination)
+    }
+    func removeQueueItem(at index: Int) { sharedPlayerBridge?.removeQueueItem(at: index) }
+    func undoQueueRemoval() { sharedPlayerBridge?.undoQueueRemoval() }
+    func queueYouTube(_ video: YouTubeVideo, next: Bool) {
+        sharedPlayerBridge?.queueYouTube(video, next: next)
+    }
+    func setSleepTimer(minutes: Int) { sharedPlayerBridge?.setSleepTimer(minutes: minutes) }
+
+    public func didUpdateQueueControls(indices: [Int], currentIndex: Int, canUndo: Bool, sleepTimer: String?) {
+        if queueIndices != indices { queueIndices = indices }
+        if queueCurrentIndex != currentIndex { queueCurrentIndex = currentIndex }
+        if canUndoQueueRemoval != canUndo { canUndoQueueRemoval = canUndo }
+        if sleepTimerLabel != sleepTimer { sleepTimerLabel = sleepTimer }
+    }
+
+    @Published private(set) var catalogResults: [AccountMix] = []
+    @Published private(set) var catalogQuery = ""
+    @Published private(set) var catalogKind = ""
+    @Published private(set) var catalogLoading = false
+    @Published private(set) var catalogError: String?
+
+    func searchCatalog(_ query: String, kind: String) {
+        catalogQuery = query
+        catalogKind = kind
+        catalogLoading = true
+        catalogResults = []
+        catalogError = nil
+        sharedPlayerBridge?.searchCatalog(query, kind: kind)
+    }
+
+    public func didSearchCatalog(query: String, kind: String, results: [AccountMix], error: String?) {
+        guard catalogQuery == query, catalogKind == kind else { return }
+        catalogLoading = false
+        catalogResults = results
+        catalogError = error
+    }
+
+    func loadAccountMixPreview(_ mix: AccountMix, requireLogin: Bool = true) {
+        accountPreviewID = mix.id
+        accountPreview = []
+        accountPreviewLoading = true
+        accountPreviewError = nil
+        sharedPlayerBridge?.loadAccountMixPreview(mix, requireLogin: requireLogin)
+    }
+
+    public func didLoadAccountMixPreview(id: String, videos: [YouTubeVideo], error: String?) {
+        guard accountPreviewID == id else { return }
+        accountPreviewLoading = false
+        accountPreview = videos
+        accountPreviewError = error
+    }
+
+    func playAccountPreview(startingAt index: Int) {
+        sharedPlayerBridge?.playAccountPreview(startingAt: index)
+    }
 
     @Published private(set) var youtubeResults: [YouTubeVideo] = []
     @Published private(set) var isSearchingYouTube = false
@@ -53,6 +132,13 @@ public final class PlayerModel: ObservableObject {
 
     @Published private(set) var downloadProgress: [String: Double] = [:]
     @Published private(set) var downloadErrors: [String: String] = [:]
+    private var downloadRequests: [String: YouTubeVideo] = [:]
+
+    func downloadTitle(_ id: String) -> String { downloadRequests[id]?.title ?? id }
+    func canRetryDownload(_ id: String) -> Bool { downloadRequests[id] != nil }
+    func retryDownload(_ id: String) {
+        if let video = downloadRequests[id] { downloadYouTube(video, autoplay: false) }
+    }
     @Published private(set) var isBufferingStream = false
 
     @Published private(set) var pendingPlaylistImport: PlaylistImportRequest?
@@ -157,9 +243,73 @@ public final class PlayerModel: ObservableObject {
         eqApplied || aiRestorationStatus == .active
     }
 
+    @Published private(set) var usbFormats: [String] = []
+    @Published public var gaplessPreferred = false {
+        didSet {
+            if oldValue != gaplessPreferred { sharedPlayerBridge?.setGaplessPreferred(gaplessPreferred) }
+        }
+    }
+    private var syncingUSBPreference = false
+
+    public func didUpdateUSBPreference(enabled: Bool, formats: [String]) {
+        syncingUSBPreference = true
+        if usbBitPerfectEnabled != enabled { usbBitPerfectEnabled = enabled }
+        if usbFormats != formats { usbFormats = formats }
+        syncingUSBPreference = false
+    }
+
+    @Published private(set) var smartPlaylistTracks: [Track] = []
+    @Published private(set) var smartPlaylistLoading = false
+    private var smartPlaylistRule = ""
+
+    func resumeAlbum(_ tracks: [Track]) { sharedPlayerBridge?.resumeAlbum(tracks) }
+
+    func pinPlaylist(_ playlist: PlaylistSummary) {
+        sharedPlayerBridge?.pinPlaylist(playlist.id, name: playlist.name)
+    }
+
+    func saveSmartSnapshot(_ name: String) {
+        sharedPlayerBridge?.saveSmartSnapshot(name, tracks: smartPlaylistTracks)
+    }
+
+    func editPlaylistTracks(_ tracks: [Track], source: PlaylistSummary, target: PlaylistSummary?, move: Bool) {
+        sharedPlayerBridge?.editPlaylistTracks(tracks, sourceID: source.id, targetID: target?.id, move: move)
+    }
+
+    func loadSmartPlaylist(_ rule: String) {
+        smartPlaylistRule = rule
+        smartPlaylistLoading = true
+        smartPlaylistTracks = []
+        sharedPlayerBridge?.loadSmartPlaylist(rule)
+    }
+
+    public func didLoadSmartPlaylist(rule: String, tracks: [Track]) {
+        guard smartPlaylistRule == rule else { return }
+        smartPlaylistLoading = false
+        smartPlaylistTracks = tracks
+    }
+
+    public func didRestoreEqualizer(gains: [Double]) {
+        if gains.count == eqGains.count && gains != eqGains {
+            eqPreset = .custom
+            UserDefaults.standard.set(EQPreset.custom.rawValue, forKey: "eqPreset")
+            eqGains = gains
+        }
+    }
+
+    public func didRestoreDisplaySettings(searchYouTube: Bool, lyricsSize: Double) {
+        searchStartsOnYouTube = searchYouTube
+        lyricsFontSize = lyricsSize.isFinite ? lyricsSize : 15.0
+    }
+
+    func resumeOnSystemOutput() { sharedPlayerBridge?.resumeOnSystemOutput() }
+
+    func exportBackup() { sharedPlayerBridge?.exportBackup() }
+    func importBackup() { sharedPlayerBridge?.importBackup() }
+
     @Published public var usbBitPerfectEnabled = false {
         didSet {
-            if oldValue != usbBitPerfectEnabled {
+            if oldValue != usbBitPerfectEnabled && !syncingUSBPreference {
                 sharedPlayerBridge?.setUsbBitPerfectEnabled(usbBitPerfectEnabled)
             }
         }
@@ -222,10 +372,11 @@ public final class PlayerModel: ObservableObject {
     }
 
     var aiStatusLabel: String {
+        guard aiRestorationEnabled else { return "OFF" }
         switch aiRestorationStatus {
-        case .active: return "ON"
-        case .bypassed: return "BYPASS"
-        case .unavailable: return "N/A"
+        case .active: return "処理中"
+        case .bypassed: return "待機中"
+        case .unavailable: return "利用できません"
         }
     }
 
@@ -448,7 +599,10 @@ public final class PlayerModel: ObservableObject {
     }
 
     func downloadYouTube(_ video: YouTubeVideo, autoplay: Bool, playlistID: String? = nil) {
-        sharedPlayerBridge?.downloadYouTube(video, autoplay: autoplay, playlistID: playlistID)
+        guard downloadProgress[video.id] == nil, let bridge = sharedPlayerBridge else { return }
+        downloadRequests[video.id] = video
+        didUpdateDownloadProgress(videoID: video.id, value: 0, error: nil)
+        bridge.downloadYouTube(video, autoplay: autoplay, playlistID: playlistID)
     }
 
     func downloadCurrentYouTube() {
@@ -628,6 +782,7 @@ public final class PlayerModel: ObservableObject {
             errors[videoID] = error
         } else {
             errors[videoID] = nil
+            if value == nil { downloadRequests[videoID] = nil }
         }
         downloadProgress = updated
         downloadErrors = errors

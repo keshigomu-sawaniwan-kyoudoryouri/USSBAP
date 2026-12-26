@@ -6,6 +6,26 @@ struct SearchView: View {
 
     @State private var localQuery = ""
     @State private var youtubeQuery = ""
+    @State private var recentQueries: [String] = (UserDefaults.standard.string(forKey: "recentYouTubeSearches") ?? "").split(separator: "\n").map { String($0) }
+    @State private var queueVideo: YouTubeVideo?
+    @State private var showVideoActions = false
+    @State private var showVideoPlaylists = false
+    @State private var catalogFilter: CatalogFilter = .all
+    @State private var catalogPreview: AccountMix?
+
+    enum CatalogFilter: String, CaseIterable, Identifiable {
+        case all, song, album, playlist, video
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .all: return "すべて"
+            case .song: return "曲"
+            case .album: return "アルバム"
+            case .playlist: return "リスト"
+            case .video: return "動画"
+            }
+        }
+    }
     @State private var savedIDs: Set<String> = []
     @State private var ytMode: YouTubeSearchMode = .normal
     @State private var showForYou = false
@@ -79,6 +99,17 @@ struct SearchView: View {
                     VStack(spacing: 8) {
                         ytModePicker
                         searchField
+                        if ytMode == .normal {
+                            Picker("検索結果の種類", selection: $catalogFilter) {
+                                ForEach(CatalogFilter.allCases) { filter in
+                                    Text(filter.title).tag(filter)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .onChange(of: catalogFilter) { _ in
+                                if !trimmed.isEmpty { runSearch() }
+                            }
+                        }
                     }
                     .padding(.horizontal, 14)
                     .padding(.bottom, 8)
@@ -96,6 +127,7 @@ struct SearchView: View {
                                 .foregroundColor(Theme.accent)
                             localSection
                         } else {
+                            if trimmed.isEmpty { recentSearches }
                             youtubeSection
                         }
                     }
@@ -105,6 +137,44 @@ struct SearchView: View {
                 }
                 .id(mode.rawValue)
             }
+        }
+        .confirmationDialog("曲の操作", isPresented: $showVideoActions) {
+            if let video = queueVideo {
+                Button("次に再生") { player.queueYouTube(video, next: true) }
+                Button("キューの最後に追加") { player.queueYouTube(video, next: false) }
+                Button("プレイリストに追加") {
+                    player.reloadPlaylists()
+                    showVideoPlaylists = true
+                }
+                Button("ダウンロード") { player.downloadYouTube(video, autoplay: false) }
+            }
+        }
+        .sheet(isPresented: $showVideoPlaylists) {
+            VStack(alignment: .leading, spacing: 12) {
+                DeckSectionTitle(text: "プレイリストに追加")
+                if player.playlists.isEmpty {
+                    Text("プレイリストがありません").foregroundColor(Theme.secondaryText)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(player.playlists) { playlist in
+                                Button(playlist.name) {
+                                    if let video = queueVideo {
+                                        player.saveYouTubeToPlaylist(video, playlist: playlist)
+                                    }
+                                    showVideoPlaylists = false
+                                }
+                                .foregroundColor(.white)
+                            }
+                        }
+                    }
+                }
+                Button("閉じる") { showVideoPlaylists = false }
+                    .foregroundColor(Theme.accent)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Theme.background)
         }
     }
 
@@ -203,11 +273,42 @@ struct SearchView: View {
     private func runSearch() {
         guard mode == .youtube, !trimmed.isEmpty else { return }
         searchFocused = false
+        recentQueries = Array(([trimmed] + recentQueries.filter { $0 != trimmed }).prefix(12))
+        UserDefaults.standard.set(recentQueries.joined(separator: "\n"), forKey: "recentYouTubeSearches")
+        if ytMode == .normal && catalogFilter != .video {
+            player.searchCatalog(trimmed, kind: catalogFilter.rawValue)
+            return
+        }
         switch ytMode {
         case .normal, .artist:
             player.searchYouTube(trimmed, mode: ytMode.bridgeMode)
         case .presenting:
             player.searchYouTubePlaylists(trimmed)
+        }
+    }
+
+    private var recentSearches: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !recentQueries.isEmpty {
+                DeckSectionTitle(text: "最近の検索")
+            }
+            ForEach(recentQueries, id: \.self) { term in
+                HStack {
+                    Button(term) {
+                        youtubeQuery = term
+                        runSearch()
+                    }
+                    .foregroundColor(.white)
+                    Spacer()
+                    Button(action: {
+                        recentQueries.removeAll { $0 == term }
+                        UserDefaults.standard.set(recentQueries.joined(separator: "\n"), forKey: "recentYouTubeSearches")
+                    }) {
+                        Image(systemName: "xmark").foregroundColor(Theme.secondaryText)
+                    }
+                    .accessibilityLabel("\(term) を履歴から削除")
+                }
+            }
         }
     }
 
@@ -250,10 +351,74 @@ struct SearchView: View {
     // MARK: YouTube results
 
     private var youtubeSection: some View {
-        if ytMode == .presenting {
+        if ytMode == .normal && catalogFilter != .video {
+            catalogSection
+        } else if ytMode == .presenting {
             presentingSection
         } else {
             youtubeVideoSection
+        }
+    }
+
+    private var catalogSection: some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            if trimmed == player.catalogQuery && catalogFilter.rawValue == player.catalogKind {
+                if player.catalogLoading {
+                    ProgressView("検索中…")
+                } else if let error = player.catalogError {
+                    Text(error).foregroundColor(Theme.alert)
+                } else if player.catalogResults.isEmpty {
+                    Text("該当する結果がありません").foregroundColor(Theme.secondaryText)
+                } else {
+                    ForEach(player.catalogResults) { item in
+                        if item.id.hasPrefix("video:") {
+                            youtubeCard(YouTubeVideo(
+                                id: String(item.id.dropFirst(6)), title: item.title,
+                                channel: item.subtitle, duration: 0, thumbnailURL: item.thumbnailURL
+                            ))
+                        } else {
+                            Button(action: {
+                                catalogPreview = item
+                                player.loadAccountMixPreview(item, requireLogin: false)
+                            }) {
+                                ShellCard {
+                                    Text(item.title).foregroundColor(.white)
+                                    Text(item.subtitle).foregroundColor(Theme.secondaryText)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+        .sheet(item: $catalogPreview) { item in
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    DeckSectionTitle(text: item.title)
+                    Button("閉じる") { catalogPreview = nil }.foregroundColor(Theme.accent)
+                }
+                if player.accountPreviewLoading {
+                    ProgressView("曲を読み込み中…")
+                } else if let error = player.accountPreviewError {
+                    Text(error).foregroundColor(Theme.alert)
+                    Button("再読み込み") { player.loadAccountMixPreview(item, requireLogin: false) }
+                } else {
+                    Button("すべて再生") { player.playAccountPreview(startingAt: 0) }
+                        .foregroundColor(Theme.accent)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(Array(player.accountPreview.enumerated()), id: \.offset) { index, track in
+                                Button(track.title) { player.playAccountPreview(startingAt: index) }
+                                    .foregroundColor(.white)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Theme.background)
         }
     }
 
@@ -431,9 +596,15 @@ struct SearchView: View {
                     compactButton("再生", prominent: true) {
                         player.streamYouTube(video)
                     }
-                    compactButton("ダウンロード") {
-                        player.downloadYouTube(video, autoplay: false)
+                    Button(action: {
+                        queueVideo = video
+                        showVideoActions = true
+                    }) {
+                        Image(systemName: "ellipsis")
+                            .frame(width: 44, height: 44)
+                            .foregroundColor(Theme.accent)
                     }
+                    .accessibilityLabel("曲の操作")
                 }
                 .padding(.top, 11)
             }

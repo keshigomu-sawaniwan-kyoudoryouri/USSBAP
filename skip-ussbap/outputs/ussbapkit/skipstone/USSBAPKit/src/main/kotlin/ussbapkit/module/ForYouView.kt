@@ -51,6 +51,30 @@ internal class ForYouView: View, MutableStruct {
             _showModeDialog.wrappedValue = newValue
         }
     private var _showModeDialog: skip.ui.State<Boolean>
+    private var expandedShelf: String?
+        get() = _expandedShelf.wrappedValue
+        set(newValue) {
+            _expandedShelf.wrappedValue = newValue
+        }
+    private var _expandedShelf: skip.ui.State<String?> = skip.ui.State(null)
+    private var selectedMix: AccountMix?
+        get() = _selectedMix.wrappedValue
+        set(newValue) {
+            _selectedMix.wrappedValue = newValue
+        }
+    private var _selectedMix: skip.ui.State<AccountMix?> = skip.ui.State(null)
+    private var pinnedShelves: Array<String>
+        get() = _pinnedShelves.wrappedValue.sref({ this.pinnedShelves = it })
+        set(newValue) {
+            _pinnedShelves.wrappedValue = newValue.sref()
+        }
+    private var _pinnedShelves: skip.ui.State<Array<String>>
+    private var hiddenShelves: Array<String>
+        get() = _hiddenShelves.wrappedValue.sref({ this.hiddenShelves = it })
+        set(newValue) {
+            _hiddenShelves.wrappedValue = newValue.sref()
+        }
+    private var _hiddenShelves: skip.ui.State<Array<String>>
 
     private val genreChips: Array<String>
 
@@ -91,6 +115,18 @@ internal class ForYouView: View, MutableStruct {
         val rememberedshowModeDialog by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showModeDialog) }
         _showModeDialog = rememberedshowModeDialog
 
+        val rememberedexpandedShelf by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<String?>, Any>) { mutableStateOf(_expandedShelf) }
+        _expandedShelf = rememberedexpandedShelf
+
+        val rememberedselectedMix by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<AccountMix?>, Any>) { mutableStateOf(_selectedMix) }
+        _selectedMix = rememberedselectedMix
+
+        val rememberedpinnedShelves by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Array<String>>, Any>) { mutableStateOf(_pinnedShelves) }
+        _pinnedShelves = rememberedpinnedShelves
+
+        val rememberedhiddenShelves by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Array<String>>, Any>) { mutableStateOf(_hiddenShelves) }
+        _hiddenShelves = rememberedhiddenShelves
+
         return super.Evaluate(context, options)
     }
 
@@ -100,7 +136,37 @@ internal class ForYouView: View, MutableStruct {
                 LazyVStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
                     ComposeBuilder { composectx: ComposeContext ->
                         if (page == SearchView.MusicPage.home) {
-                            DeckSectionTitle(text = "ホームフィード").Compose(composectx)
+                            HStack { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    DeckSectionTitle(text = "ホームフィード").Compose(composectx)
+                                    Menu(content = { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Button(LocalizedStringKey(stringLiteral = "更新")) { -> player.refreshYouTubeAccount(loadMixes = true) }.Compose(composectx)
+                                            if (!hiddenShelves.isEmpty) {
+                                                Button(LocalizedStringKey(stringLiteral = "非表示の区分を表示")) { ->
+                                                    hiddenShelves = arrayOf()
+                                                    saveShelfPreferences()
+                                                }.Compose(composectx)
+                                            }
+                                            if (!pinnedShelves.isEmpty) {
+                                                Button(LocalizedStringKey(stringLiteral = "固定をすべて解除")) { ->
+                                                    pinnedShelves = arrayOf()
+                                                    saveShelfPreferences()
+                                                }.Compose(composectx)
+                                            }
+                                            ComposeResult.ok
+                                        }
+                                    }, label = { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Image(systemName = "ellipsis").frame(width = 44.0, height = 44.0)
+                                                .foregroundColor(Theme.accent).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    })
+                                    .accessibilityLabel(LocalizedStringKey(stringLiteral = "ホームフィードの設定")).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
                             Button(LocalizedStringKey(stringLiteral = "FOR YOU"), action = onClose)
                                 .foregroundColor(Theme.accent).Compose(composectx)
                         } else if (page == SearchView.MusicPage.liked) {
@@ -155,6 +221,17 @@ internal class ForYouView: View, MutableStruct {
             }
         }
         .id(page)
+        .sheet(isPresented = Binding(get = { -> expandedShelf != null || selectedMix != null }, set = { it ->
+            if (!it) {
+                expandedShelf = null
+                selectedMix = null
+            }
+        })) { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                homeDetail.Compose(composectx)
+                ComposeResult.ok
+            }
+        }
         .onAppear { ->
             player.refreshYouTubeAccount(loadMixes = true)
             if (page == SearchView.MusicPage.liked) {
@@ -556,7 +633,7 @@ internal class ForYouView: View, MutableStruct {
                     } else if (!visibleAccountMixes.isEmpty) {
                         ForEach(visibleAccountMixes) { mix ->
                             ComposeBuilder { composectx: ComposeContext ->
-                                Button(action = { -> player.playAccountMix(mix) }) { ->
+                                Button(action = { -> openHomeItem(mix) }) { ->
                                     ComposeBuilder { composectx: ComposeContext ->
                                         HStack(spacing = 9.0) { ->
                                             ComposeBuilder { composectx: ComposeContext ->
@@ -604,24 +681,65 @@ internal class ForYouView: View, MutableStruct {
         get() {
             val items = visibleAccountMixes.sref()
             var seen: Set<String> = setOf()
-            val titles = items.compactMap { it -> it.shelfTitle }.filter { it -> seen.insert(it).inserted }
+            val titles = items.compactMap { it -> it.shelfTitle }.filter { it -> !hiddenShelves.contains(it) && seen.insert(it).inserted }
+            val ordered = (pinnedShelves.filter { it -> titles.contains(it) } + titles.filter { it -> !pinnedShelves.contains(it) }).sref()
             return VStack(alignment = HorizontalAlignment.leading, spacing = 22.0) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    ForEach(titles, id = { it }) { title ->
+                    if (ordered.isEmpty) {
+                        Button(LocalizedStringKey(stringLiteral = "非表示の区分を表示")) { ->
+                            hiddenShelves = arrayOf()
+                            saveShelfPreferences()
+                        }
+                        .foregroundColor(Theme.accent).Compose(composectx)
+                    }
+                    ForEach(ordered, id = { it }) { title ->
                         ComposeBuilder { composectx: ComposeContext ->
                             VStack(alignment = HorizontalAlignment.leading, spacing = 8.0) { ->
                                 ComposeBuilder { composectx: ComposeContext ->
-                                    Text(title)
-                                        .font(Font.system(size = 17.0, weight = Font.Weight.bold))
-                                        .foregroundColor(Color.white)
-                                        .accessibilityAddTraits(AccessibilityTraits.isHeader).Compose(composectx)
+                                    HStack { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Text(title)
+                                                .font(Font.system(size = 17.0, weight = Font.Weight.bold))
+                                                .foregroundColor(Color.white)
+                                                .accessibilityAddTraits(AccessibilityTraits.isHeader).Compose(composectx)
+                                            Spacer(minLength = 8.0).Compose(composectx)
+                                            Button(LocalizedStringKey(stringLiteral = "すべて見る")) { -> expandedShelf = title }
+                                                .font(Font.system(size = 12.0, weight = Font.Weight.semibold))
+                                                .foregroundColor(Theme.accent).Compose(composectx)
+                                            Menu(content = { ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    Button(if (pinnedShelves.contains(title)) "固定を解除" else "上に固定") { ->
+                                                        if (pinnedShelves.contains(title)) {
+                                                            pinnedShelves.removeAll { it -> it == title }
+                                                        } else {
+                                                            pinnedShelves.insert(title, at = 0)
+                                                        }
+                                                        saveShelfPreferences()
+                                                    }.Compose(composectx)
+                                                    Button(LocalizedStringKey(stringLiteral = "非表示")) { ->
+                                                        hiddenShelves.append(title)
+                                                        saveShelfPreferences()
+                                                    }.Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
+                                            }, label = { ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    Image(systemName = "ellipsis").frame(width = 36.0, height = 44.0)
+                                                        .foregroundColor(Theme.accent).Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
+                                            })
+                                            .accessibilityLabel(LocalizedStringKey(stringLiteral = "区分の設定")).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }.Compose(composectx)
                                     ScrollView(Axis.Set.horizontal, showsIndicators = false) { ->
                                         ComposeBuilder { composectx: ComposeContext ->
                                             LazyHStack(alignment = VerticalAlignment.top, spacing = 10.0) { ->
                                                 ComposeBuilder { composectx: ComposeContext ->
                                                     ForEach(items.filter { it -> it.shelfTitle == title }) { item ->
                                                         ComposeBuilder { composectx: ComposeContext ->
-                                                            Button(action = { -> player.playAccountMix(item) }) { ->
+                                                            Button(action = { -> openHomeItem(item) }) { ->
                                                                 ComposeBuilder { composectx: ComposeContext ->
                                                                     VStack(alignment = HorizontalAlignment.leading, spacing = 6.0) { ->
                                                                         ComposeBuilder { composectx: ComposeContext ->
@@ -667,16 +785,137 @@ internal class ForYouView: View, MutableStruct {
             }
         }
 
+    private fun saveShelfPreferences() {
+        UserDefaults.standard.set(pinnedShelves.joined(separator = "\n"), forKey = "homePinnedShelves")
+        UserDefaults.standard.set(hiddenShelves.joined(separator = "\n"), forKey = "homeHiddenShelves")
+    }
+
+    private fun openHomeItem(item: AccountMix) {
+        if (item.id.hasPrefix("video:") || item.id.hasPrefix("RDAMV")) {
+            player.playAccountMix(item)
+        } else {
+            selectedMix = item
+            player.loadAccountMixPreview(item)
+        }
+    }
+
+    private val homeDetail: View
+        get() {
+            return VStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    HStack { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            expandedShelf?.let { shelf ->
+                                if (selectedMix != null) {
+                                    Button(shelf) { -> selectedMix = null }.foregroundColor(Theme.accent).Compose(composectx)
+                                }
+                            }
+                            Spacer().Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "閉じる")) { ->
+                                selectedMix = null
+                                expandedShelf = null
+                            }
+                            .foregroundColor(Theme.accent).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+                    ScrollView { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            LazyVStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    linvokeComposable l@{
+                                        val matchtarget_1 = selectedMix
+                                        if (matchtarget_1 != null) {
+                                            val item = matchtarget_1
+                                            DeckSectionTitle(text = item.title).Compose(composectx)
+                                            if (player.accountPreviewLoading) {
+                                                ProgressView().Compose(composectx)
+                                            } else {
+                                                val matchtarget_2 = player.accountPreviewError
+                                                if (matchtarget_2 != null) {
+                                                    val error = matchtarget_2
+                                                    Text(error).foregroundColor(Theme.alert).Compose(composectx)
+                                                    Button(LocalizedStringKey(stringLiteral = "再読み込み")) { -> player.loadAccountMixPreview(item) }.Compose(composectx)
+                                                } else {
+                                                    Button(LocalizedStringKey(stringLiteral = "すべて再生")) { -> player.playAccountPreview(startingAt = 0) }
+                                                        .foregroundColor(Theme.accent).Compose(composectx)
+                                                    ForEach(Array(player.accountPreview.enumerated()), id = { it.offset }) { (index, video) ->
+                                                        ComposeBuilder { composectx: ComposeContext ->
+                                                            Button(action = { -> player.playAccountPreview(startingAt = index) }) { ->
+                                                                ComposeBuilder { composectx: ComposeContext ->
+                                                                    VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
+                                                                        ComposeBuilder { composectx: ComposeContext ->
+                                                                            Text(video.title).foregroundColor(Color.white).Compose(composectx)
+                                                                            Text(video.channel).foregroundColor(Theme.secondaryText).Compose(composectx)
+                                                                            ComposeResult.ok
+                                                                        }
+                                                                    }
+                                                                    .frame(maxWidth = Double.infinity, alignment = Alignment.leading)
+                                                                    .padding(Edge.Set.vertical, 7.0).Compose(composectx)
+                                                                    ComposeResult.ok
+                                                                }
+                                                            }
+                                                            .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+                                                            ComposeResult.ok
+                                                        }
+                                                    }.Compose(composectx)
+                                                }
+                                            }
+                                        } else {
+                                            expandedShelf?.let { shelf ->
+                                                DeckSectionTitle(text = shelf).Compose(composectx)
+                                                ForEach(visibleAccountMixes.filter { it -> it.shelfTitle == shelf }) { mix ->
+                                                    ComposeBuilder { composectx: ComposeContext ->
+                                                        Button(action = { -> openHomeItem(mix) }) { ->
+                                                            ComposeBuilder { composectx: ComposeContext ->
+                                                                HStack { ->
+                                                                    ComposeBuilder { composectx: ComposeContext ->
+                                                                        accountMixThumbnail(mix).Compose(composectx)
+                                                                        VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
+                                                                            ComposeBuilder { composectx: ComposeContext ->
+                                                                                Text(mix.title).foregroundColor(Color.white).Compose(composectx)
+                                                                                Text(mix.subtitle).foregroundColor(Theme.secondaryText).Compose(composectx)
+                                                                                ComposeResult.ok
+                                                                            }
+                                                                        }.Compose(composectx)
+                                                                        Spacer().Compose(composectx)
+                                                                        ComposeResult.ok
+                                                                    }
+                                                                }
+                                                                .padding(Edge.Set.vertical, 4.0).Compose(composectx)
+                                                                ComposeResult.ok
+                                                            }
+                                                        }
+                                                        .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+                                                        ComposeResult.ok
+                                                    }
+                                                }.Compose(composectx)
+                                            }
+                                        }
+                                    }
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .padding(16.0)
+            .background(Theme.background.ignoresSafeArea())
+        }
+
     private fun accountMixThumbnail(mix: AccountMix, size: Double = 42.0): View {
         return Group { ->
             ComposeBuilder { composectx: ComposeContext ->
                 linvokeComposable l@{
-                    val matchtarget_1 = mix.thumbnailURL
-                    if (matchtarget_1 != null) {
-                        val text = matchtarget_1
-                        val matchtarget_2 = (try { URL(string = text) } catch (_: NullReturnException) { null })
-                        if (matchtarget_2 != null) {
-                            val url = matchtarget_2
+                    val matchtarget_3 = mix.thumbnailURL
+                    if (matchtarget_3 != null) {
+                        val text = matchtarget_3
+                        val matchtarget_4 = (try { URL(string = text) } catch (_: NullReturnException) { null })
+                        if (matchtarget_4 != null) {
+                            val url = matchtarget_4
                             return@l AsyncImage(url = url, scale = 1.0, content = { image ->
                                 ComposeBuilder { composectx: ComposeContext ->
                                     image.resizable().aspectRatio(contentMode = ContentMode.fill).Compose(composectx)
@@ -812,9 +1051,9 @@ internal class ForYouView: View, MutableStruct {
                     }
                 }.Compose(composectx)
 
-                val matchtarget_3 = player.downloadProgress[video.id]
-                if (matchtarget_3 != null) {
-                    val progress = matchtarget_3
+                val matchtarget_5 = player.downloadProgress[video.id]
+                if (matchtarget_5 != null) {
+                    val progress = matchtarget_5
                     ProgressView(value = progress)
                         .tint(Theme.accent)
                         .padding(Edge.Set.top, 10.0).Compose(composectx)
@@ -845,12 +1084,12 @@ internal class ForYouView: View, MutableStruct {
         return Group { ->
             ComposeBuilder { composectx: ComposeContext ->
                 linvokeComposable l@{
-                    val matchtarget_4 = video.thumbnailURL
-                    if (matchtarget_4 != null) {
-                        val text = matchtarget_4
-                        val matchtarget_5 = (try { URL(string = text) } catch (_: NullReturnException) { null })
-                        if (matchtarget_5 != null) {
-                            val url = matchtarget_5
+                    val matchtarget_6 = video.thumbnailURL
+                    if (matchtarget_6 != null) {
+                        val text = matchtarget_6
+                        val matchtarget_7 = (try { URL(string = text) } catch (_: NullReturnException) { null })
+                        if (matchtarget_7 != null) {
+                            val url = matchtarget_7
                             return@l AsyncImage(url = url, scale = 1.0, content = { image ->
                                 ComposeBuilder { composectx: ComposeContext ->
                                     image.resizable().aspectRatio(contentMode = ContentMode.fill).Compose(composectx)
@@ -895,7 +1134,9 @@ internal class ForYouView: View, MutableStruct {
         }
     }
 
-    private constructor(player: PlayerModel, onClose: () -> Unit, musicPage: SearchView.MusicPage? = null, showModeDialog: Boolean = false, privatep: Nothing? = null) {
+    private constructor(player: PlayerModel, onClose: () -> Unit, musicPage: SearchView.MusicPage? = null, showModeDialog: Boolean = false, expandedShelf: String? = null, selectedMix: AccountMix? = null, pinnedShelves: Array<String> = (UserDefaults.standard.string(forKey = "homePinnedShelves") ?: "")
+        .split(separator = "\n").map { it -> String(it) }, hiddenShelves: Array<String> = (UserDefaults.standard.string(forKey = "homeHiddenShelves") ?: "")
+        .split(separator = "\n").map { it -> String(it) }, privatep: Nothing? = null) {
         this.genreChips = arrayOf(
             "J-Pop",
             "Pop",
@@ -914,6 +1155,10 @@ internal class ForYouView: View, MutableStruct {
         this.onClose = onClose
         this.musicPage = musicPage
         this._showModeDialog = skip.ui.State(showModeDialog)
+        this._expandedShelf = skip.ui.State(expandedShelf)
+        this._selectedMix = skip.ui.State(selectedMix)
+        this._pinnedShelves = skip.ui.State(pinnedShelves.sref())
+        this._hiddenShelves = skip.ui.State(hiddenShelves.sref())
     }
 
     constructor(player: PlayerModel, onClose: () -> Unit, musicPage: SearchView.MusicPage? = null): this(player = player, onClose = onClose, musicPage = musicPage, privatep = null) {
@@ -925,6 +1170,10 @@ internal class ForYouView: View, MutableStruct {
         this.onClose = copy.onClose
         this.musicPage = copy.musicPage
         this._showModeDialog = skip.ui.State(copy.showModeDialog)
+        this._expandedShelf = skip.ui.State(copy.expandedShelf)
+        this._selectedMix = skip.ui.State(copy.selectedMix)
+        this._pinnedShelves = skip.ui.State(copy.pinnedShelves)
+        this._hiddenShelves = skip.ui.State(copy.hiddenShelves)
         this.genreChips = copy.genreChips
     }
 

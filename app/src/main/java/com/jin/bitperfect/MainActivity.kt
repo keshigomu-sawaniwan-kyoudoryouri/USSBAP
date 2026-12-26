@@ -24,6 +24,21 @@ import ussbapkit.module.registerPlayerBridge
  */
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        const val ACTION_PLAY_PLAYLIST = "com.jin.bitperfect.action.PLAY_PLAYLIST"
+        const val EXTRA_PLAYLIST_ID = "playlist_id"
+        const val EXTRA_SHORTCUT_TOKEN = "shortcut_token"
+    }
+
+    private var pendingShortcutPlaylistId: String? = null
+    private var playbackConnected = false
+
+    private fun playPendingShortcut() {
+        val id = pendingShortcutPlaylistId ?: return
+        pendingShortcutPlaylistId = null
+        bridge.playPinnedPlaylist(id)
+    }
+
     private val bridge by lazy { USSBAPPlayerBridge.get(this) }
 
     private val addMusicLauncher =
@@ -31,12 +46,46 @@ class MainActivity : ComponentActivity() {
             bridge.onFolderPicked(uri)
         }
 
+    private val exportBackupLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri != null) runBackup { AppBackup.write(applicationContext, uri); "バックアップを保存しました" }
+        }
+
+    private val importBackupLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) runBackup(restore = true) {
+                val count = bridge.restoreBackup(uri)
+                "設定を復元し、プレイリストを${count}件追加しました"
+            }
+        }
+
+    private fun runBackup(restore: Boolean = false, action: () -> String) {
+        Thread {
+            val result = runCatching(action)
+            runOnUiThread {
+                if (result.isSuccess && restore) {
+                    StreamingDspRuntime.load(applicationContext)
+                    StreamingDspRuntime.controller?.apply(StreamingDspRuntime.state)
+                    DauControl.userEnabled.set(getSharedPreferences("BitPerfectPrefs", MODE_PRIVATE)
+                        .getBoolean("stream_dau_enabled", true))
+                    bridge.syncModelWithEngine()
+                    bridge.reloadPlaylists()
+                }
+                Toast.makeText(this, result.getOrElse {
+                    it.message ?: "バックアップを処理できませんでした"
+                }, Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         initYouTubeStack()
         registerPlayerBridge(bridge)
         ArtworkCacheShared = USSBAPArtworkCache(this)
         USSBAPPlayerBridge.folderPickerHandler = { addMusicLauncher.launch(null) }
+        USSBAPPlayerBridge.exportBackupHandler = { exportBackupLauncher.launch("USSBAP-backup.json") }
+        USSBAPPlayerBridge.importBackupHandler = { importBackupLauncher.launch(arrayOf("application/json", "text/plain")) }
 
         // Seed the model with the persisted engine state.
         bridge.syncModelWithEngine()
@@ -87,16 +136,31 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         bridge.attach(this) {
+            playbackConnected = true
             bridge.pushPlayerState(force = true)
+            playPendingShortcut()
         }
     }
 
     override fun onDestroy() {
-        if (isFinishing) bridge.detach()
+        if (isFinishing) {
+            USSBAPPlayerBridge.exportBackupHandler = null
+            USSBAPPlayerBridge.importBackupHandler = null
+            bridge.detach()
+        }
         super.onDestroy()
     }
 
     private fun handleIntent(intent: Intent?) {
+        if (intent?.action == ACTION_PLAY_PLAYLIST) {
+            val id = intent.getStringExtra(EXTRA_PLAYLIST_ID) ?: return
+            val token = getSharedPreferences("playlist_shortcuts", MODE_PRIVATE).getString(id, null)
+            if (token == null || token != intent.getStringExtra(EXTRA_SHORTCUT_TOKEN)) return
+            pendingShortcutPlaylistId = id
+            intent.action = Intent.ACTION_MAIN
+            if (playbackConnected) playPendingShortcut()
+            return
+        }
         if (intent?.action != Intent.ACTION_SEND) return
         val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
         val handled = bridge.handleSharedLink(sharedText)

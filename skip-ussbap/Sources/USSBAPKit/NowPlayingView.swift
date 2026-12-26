@@ -364,6 +364,7 @@ struct UpNextPanel: View {
     @Binding var tab: UpNextTab
     let onClose: () -> Void
 
+    @State private var followsLyrics = true
     @State private var dragOffset: CGFloat = 0
 
     var body: some View {
@@ -521,66 +522,110 @@ struct UpNextPanel: View {
     }
 
     private var queueList: some View {
-        ScrollView(showsIndicators: false) {
-            LazyVStack(spacing: 0) {
-                if player.queueTracks.isEmpty {
-                    Text("キューは空です")
-                        .font(.system(size: 12))
-                        .foregroundColor(Theme.secondaryText)
-                        .padding(.top, 40)
+        VStack(spacing: 0) {
+            HStack {
+                if player.canUndoQueueRemoval {
+                    Button("削除を元に戻す") { player.undoQueueRemoval() }
+                        .foregroundColor(Theme.accent)
                 }
-
-                ForEach(Array(player.queueTracks.enumerated()), id: \.element.id) { index, track in
-                    queueRow(index: index, track: track)
-
-                    Rectangle()
-                        .fill(Theme.hairline)
-                        .frame(height: 1)
-                        .padding(.leading, 68)
+                Spacer()
+                Menu {
+                    Button("15分") { player.setSleepTimer(minutes: 15) }
+                    Button("30分") { player.setSleepTimer(minutes: 30) }
+                    Button("60分") { player.setSleepTimer(minutes: 60) }
+                    Button("この曲の終わり") { player.setSleepTimer(minutes: -1) }
+                    if player.sleepTimerLabel != nil {
+                        Button("タイマーを解除") { player.setSleepTimer(minutes: 0) }
+                    }
+                } label: {
+                    Label(player.sleepTimerLabel ?? "スリープタイマー", systemImage: "moon")
+                        .foregroundColor(Theme.accent)
                 }
             }
-            .padding(.top, 4)
-            .padding(.bottom, 24)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+
+            ScrollView(showsIndicators: false) {
+                LazyVStack(spacing: 0) {
+                    if player.queueTracks.isEmpty {
+                        Text("キューは空です")
+                            .foregroundColor(Theme.secondaryText)
+                            .padding(.top, 40)
+                    }
+                    ForEach(Array(player.queueTracks.enumerated()), id: \.offset) { offset, track in
+                        if offset < player.queueIndices.count {
+                            let index = player.queueIndices[offset]
+                            if index == player.queueCurrentIndex || index == player.queueCurrentIndex + 1 {
+                                Text(index == player.queueCurrentIndex ? "現在再生中" : "次に再生")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(Theme.accent)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 16)
+                                    .padding(.top, 8)
+                            }
+                            queueRow(index: index, track: track)
+                            Rectangle().fill(Theme.hairline).frame(height: 1).padding(.leading, 68)
+                        }
+                    }
+                }
+                .padding(.bottom, 24)
+            }
         }
     }
 
     private func queueRow(index: Int, track: Track) -> some View {
-        let isCurrent = track.id == player.current?.id
-
-        return Button {
-            guard !isCurrent else { return }
-            player.select(track, context: player.queueTracks)
-        } label: {
-            HStack(spacing: 12) {
-                ArtworkView(track: track, size: 40, corner: 3)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(track.title)
-                        .font(.system(size: 14, weight: isCurrent ? .semibold : .regular))
-                        .foregroundColor(isCurrent ? Theme.accent : .white)
-                        .lineLimit(1)
-                    Text(track.artist)
-                        .font(.system(size: 11))
-                        .foregroundColor(Theme.secondaryText)
-                        .lineLimit(1)
+        let isCurrent = index == player.queueCurrentIndex
+        return HStack(spacing: 10) {
+            Button(action: { player.jumpToQueueItem(at: index) }) {
+                HStack(spacing: 12) {
+                    ArtworkView(track: track, size: 40, corner: 3)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(track.title)
+                            .font(.system(size: 14, weight: isCurrent ? .semibold : .regular))
+                            .foregroundColor(isCurrent ? Theme.accent : .white)
+                            .lineLimit(1)
+                        Text(track.artist)
+                            .font(.system(size: 11))
+                            .foregroundColor(Theme.secondaryText)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
                 }
-
-                Spacer(minLength: 8)
-
-                if isCurrent {
-                    Image(systemName: "speaker.wave.2.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(Theme.accent)
-                } else {
-                    Text(track.durationText)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(Theme.secondaryText)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 16)
-            .frame(height: 60)
+            .buttonStyle(.plain)
+            if index > player.queueCurrentIndex {
+                Image(systemName: "line.3.horizontal")
+                    .foregroundColor(Theme.secondaryText)
+                    .frame(width: 28, height: 44)
+                    .accessibilityLabel("ドラッグで並べ替え")
+                    .gesture(DragGesture(minimumDistance: 12).onEnded { value in
+                        let rows = Int((value.translation.height / 60).rounded())
+                        let destination = min(max(index + rows, player.queueCurrentIndex + 1), player.queueIndices.last ?? index)
+                        player.moveQueueItem(from: index, to: destination)
+                    })
+                Menu {
+                    if index > player.queueCurrentIndex + 1 {
+                        Button("次に移動") {
+                            player.moveQueueItem(from: index, to: player.queueCurrentIndex + 1)
+                        }
+                        Button("1つ上へ") { player.moveQueueItem(from: index, to: index - 1) }
+                    }
+                    if index < (player.queueIndices.last ?? index) {
+                        Button("1つ下へ") { player.moveQueueItem(from: index, to: index + 1) }
+                    }
+                    Button("キューから削除", role: .destructive) { player.removeQueueItem(at: index) }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                        .foregroundColor(Theme.secondaryText)
+                }
+                .accessibilityLabel("キューの操作")
+            } else if isCurrent {
+                Image(systemName: "speaker.wave.2.fill").foregroundColor(Theme.accent)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .frame(height: 60)
     }
 
     @ViewBuilder
@@ -665,6 +710,15 @@ struct UpNextPanel: View {
     private func lyricsBody(_ lyrics: LyricsResult) -> some View {
         return VStack(spacing: 0) {
             ScrollViewReader { proxy in
+                VStack(spacing: 0) {
+                    if lyrics.isSynced && !followsLyrics {
+                        Button("現在の歌詞へ") {
+                            followsLyrics = true
+                            if currentLyricIndex >= 0 { proxy.scrollTo(currentLyricIndex, anchor: .center) }
+                        }
+                        .foregroundColor(Theme.accent)
+                        .padding(.vertical, 8)
+                    }
                 ScrollView(showsIndicators: false) {
                     // LazyVStack (not VStack): only lazy containers register
                     // ScrollViewReader scrollTo on the Android backend.
@@ -687,16 +741,23 @@ struct UpNextPanel: View {
                     .padding(.horizontal, 20)
                     .padding(.top, 10)
                 }
+                .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { value in
+                    if abs(value.translation.height) > abs(value.translation.width) {
+                        followsLyrics = false
+                    }
+                })
                 .onAppear {
                     guard lyrics.isSynced, currentLyricIndex >= 0 else { return }
                     proxy.scrollTo(currentLyricIndex, anchor: .center)
                 }
                 .onChange(of: currentLyricIndex) { index in
-                    guard lyrics.isSynced, index >= 0 else { return }
+                    guard lyrics.isSynced, followsLyrics, index >= 0 else { return }
                     withAnimation(.easeOut(duration: 0.25)) {
                         proxy.scrollTo(index, anchor: .center)
                     }
                 }
+                }
+                .onChange(of: player.current?.id) { _ in followsLyrics = true }
             }
 
             HStack(spacing: 6) {
@@ -722,6 +783,7 @@ struct UpNextPanel: View {
         let base = player.lyricsFontSize
 
         return Button {
+            followsLyrics = true
             player.seek(to: line.time)
         } label: {
             Text(line.text)

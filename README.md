@@ -1,30 +1,36 @@
-# USSBAP — Streaming & Local Audio Player (Android)
+# USSBAP for Android
 
-Android 向けの音楽プレーヤーです。ローカル音源（FLAC / ALAC / MP3 など）、YouTube / YouTube Music のストリーミングとダウンロード、プレイリスト管理、歌詞表示に対応します。
+端末内の音源と YouTube / YouTube Music をひとつのライブラリと再生キューで扱える、Android 向けの音楽プレーヤーです。同期歌詞、AI DAU、対応 USB DAC でのビットパーフェクト出力を利用できます。
 
-UI は **SwiftUI で記述し、Skip（skip.tools）で Jetpack Compose / Kotlin にトランスパイル**しています。プラットフォーム依存の処理（再生エンジン、ライブラリ DB、YouTube 解決、ダウンロード、歌詞取得、USB 検出など）は Kotlin 側の `USSBAPPlayerBridge` が受け持ち、SwiftUI 側の `PlayerModel` と Bridge プロトコルを介して接続します。
+**[最新版の署名付き APK を入手](https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP/releases/latest)** · [iPhone・iPad 版](https://github.com/keshigomu-sawaniwan-kyoudoryouri/iOS-USSBAP)
 
-> **USB DACについて**
->
-> 「再生設定 → OUTPUT → USB DACのビットパーフェクト出力」をオンにすると、対応するUSB DACとステレオのFLAC / WAV / ALACのPCM形式が一致する場合にAndroidの `AudioMixerAttributes` でビットパーフェクト出力を要求します。次の曲から適用されます。条件を満たさない場合はAndroidのシステムミキサーで再生します。
+## はじめる
+
+Android 14 以降の arm64 端末向けです。GitHub Releases の Assets から `app-release.apk` をダウンロードしてインストールします。
+
+- **端末の曲を聴く** — アプリで音楽フォルダを選択し、ライブラリから曲・アルバム・アーティストを開きます。FLAC、WAV、ALAC、MP3 などに対応します。
+- **YouTube Music を探す** — 検索タブの「YouTube」からホームフィードや検索を開きます。検索結果は曲・アルバム・プレイリスト・動画で絞り込めます。アカウントのホームや高く評価した音楽を開くにはログインが必要です。
+- **再生を管理する** — プレーヤーでキューと同期歌詞を開けます。キューと再生位置は起動時に停止状態で復元します。スリープタイマーと、キュー末尾で関連曲を再生する設定もあります。
 
 ## 主な機能
 
-- **ローカルライブラリ**: SAF による音楽フォルダ選択、アルバム／アーティスト／すべての曲／ダウンロード／最近再生、フルキューは**再生した画面のコンテキスト単位**で構築（アルバムから再生すればそのアルバムだけ、など）
-- **すべて再生 / シャッフル再生**: 各リスト画面に両ボタン。シャッフルは「キューを積む時にランダム順に並べ替え、あとはキューどおりに再生」する方式（ExoPlayer のシャッフルモードは使わないため、キュー表示順＝再生順）
-- **YouTube 検索・ストリーミング**: 3 つの検索モード（**通常** / **アーティスト名**（チャンネルで絞り込み）/ **Presenting**（YouTube Music の厳選「Presenting ○○」プレイリスト検索・取り込み））
-- **ダウンロード**: 高音質オーディオを **8 接続並列レンジダウンロード**で保存（暗号化ファイルとして端末内に保管）。設定の「**ダウンロード音源の管理**」で一覧・全選択・選択削除、ライブラリの長押しメニューからも削除可能
-- **プレイリスト**: 端末内プレイリストに加え、YouTube のプレイリスト URL（通常／ミックス／Presenting など RDCLAK 系を含む）の取り込み、取り込んだプレイリストの **「YouTubeから更新」**（再取得して増えた曲のみ追記）
-- **FOR YOU（おすすめ）**: 端末内の再生履歴・ライブラリをシードにした 2 層レコメンド。My Mix / この曲のラジオ / まだ知らない曲 / YTMusicからのおすすめ / ジャンルタグを選んで生成し、結果は明示操作でプレイリスト保存できます
-- **YouTube ログイン / アカウント連携**: ログイン画面は WebView ログインに加え、Cookie の貼り付け（生の Cookie ヘッダー / Cookie-Editor・EditThisCookie の JSON / Netscape cookies.txt）に対応。`__Secure-3PAPISID` を優先した SAPISIDHASH、`X-Goog-AuthUser`、ブランドアカウントの `X-Goog-PageId` を送信します。保存後に YouTube Music アカウントを確認してアカウント名 / @ハンドル / メールを表示し、無効・期限切れの Cookie は警告します。FOR YOU 画面の「YT MUSIC アカウント」カードから、高く評価した曲（Liked Music）やアカウントのミックスを既存のストリーミング経路でキュー再生できます
-- **曲版の自動解決**: プレイリスト取り込み時に、MV 動画版の行を YouTube Music の**曲（公式音源）版**へ自動差し替え（アルバムアート・正確なタイトル/時間）。照合できない曲は元のまま
-- **歌詞**: 自動取得、現在行が画面中央で追従する**自動スクロール**、文字サイズ設定（小/中/大）
-- **音質処理**: 圧縮ストリーミング向け DAU 音声補完（ONNX Runtime / Qualcomm QNN）、ストリーミング DSP / EQ
-- **SIGNAL DECK**: トラックのサンプルレート／ビット深度／ビットレート表示と、出力レートとの比較による経路判定（PASSTHROUGH CANDIDATE / RESAMPLED / PROCESSED）。OUTPUT 行には実際の出力先（USB DAC 名 / スピーカー）と経路（SYSTEM MIXER）を表示
-- **DSF / DFF / DSDIFF**: ネイティブ DSD / DoP ではなく FFmpeg で **176.4 kHz PCM に変換して**再生
-- `dac-probe` — USB DAC の Android Mixer Attributes を調べる独立した診断アプリ
+| 機能 | できること |
+| --- | --- |
+| ホーム・検索 | YouTube Music のホームを区分ごとに横スワイプ。区分の固定・非表示、「すべて見る」、アルバムやプレイリストの曲一覧に対応 |
+| キュー・歌詞 | 次に再生、末尾へ追加、並べ替え、削除の取り消し。同期歌詞の行からシークし、手でスクロールしたあとに現在行へ復帰 |
+| ライブラリ・プレイリスト | アルバムの続きから再生、スマートプレイリスト、複数曲のコピー・移動・削除、Android ホーム画面へのプレイリスト追加 |
+| おすすめ・ダウンロード | FOR YOU のミックス、YouTube プレイリストの取り込みと更新、ダウンロードの進捗・容量・再試行 |
+| バックアップ | 「設定 → バックアップ」で設定とプレイリストを JSON に保存。復元時は設定を適用し、重複しないプレイリストを追加。音源ファイルとログイン情報は含みません |
+
+## 音質と出力
+
+- **AI DAU・EQ** — 対応する圧縮音源の高域補正と EQ を再生設定から調整できます。AI DAU の動作中は、推論時間の平均と完了回数が表示されます。
+- **USB ビットパーフェクト** — 「再生設定 → OUTPUT」で DAC ごとに優先設定を保存できます。対応 DAC とステレオ FLAC・WAV・ALAC の PCM 形式が一致する場合に Android のビットパーフェクト経路を要求します。条件を満たさない場合はシステムミキサーを使い、再生中に USB 出力が停止した場合は最後に再生した位置から標準出力での再開を試みます。
+- **ギャップレス優先** — 標準出力で対応するローカル曲が続くときに、次の曲を先読みします。USB ビットパーフェクトおよび ALAC・DSD の専用再生経路は対象外です。DSD は PCM に変換して再生します。
 
 ## アーキテクチャ
+
+UI は SwiftUI で記述し、Skip で Jetpack Compose / Kotlin に変換します。Android の再生、ライブラリ、ダウンロードなどは Kotlin 側のブリッジが担当します。
 
 ```
 skip-ussbap/                     SwiftUI ソースとトランスパイル成果物

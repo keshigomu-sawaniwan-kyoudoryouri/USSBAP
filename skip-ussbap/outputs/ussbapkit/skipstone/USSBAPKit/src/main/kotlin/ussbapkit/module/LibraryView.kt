@@ -425,6 +425,9 @@ internal class LibraryDetailView: View {
         val rememberedbarHidden by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_barHidden) }
         _barHidden = rememberedbarHidden
 
+        val rememberedlistSortRefresh by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Dictionary<String, String>>, Any>) { mutableStateOf(_listSortRefresh) }
+        _listSortRefresh = rememberedlistSortRefresh
+
         return super.Evaluate(context, options)
     }
 
@@ -468,7 +471,7 @@ internal class LibraryDetailView: View {
                     matchtarget_1 is LibraryPage.SongsCase -> songList.Compose(composectx)
                     matchtarget_1 is LibraryPage.AlbumCase -> {
                         val name = matchtarget_1.associated0
-                        trackList(title = name, tracks = albums.first(where = { it -> it.name == name })?.tracks ?: arrayOf()).Compose(composectx)
+                        trackList(title = name, tracks = albums.first(where = { it -> it.name == name })?.tracks ?: arrayOf(), canResumeAlbum = true).Compose(composectx)
                     }
                     matchtarget_1 is LibraryPage.ArtistCase -> {
                         val name = matchtarget_1.associated0
@@ -584,22 +587,70 @@ internal class LibraryDetailView: View {
     private val songList: View
         get() = trackList(title = "すべての曲", tracks = tracks)
 
-    private fun trackList(title: String, tracks: Array<Track>): View {
+    private var listSortRefresh: Dictionary<String, String>
+        get() = _listSortRefresh.wrappedValue.sref({ this.listSortRefresh = it })
+        set(newValue) {
+            _listSortRefresh.wrappedValue = newValue.sref()
+        }
+    private var _listSortRefresh: skip.ui.State<Dictionary<String, String>>
+
+    private fun trackList(title: String, tracks: Array<Track>, canResumeAlbum: Boolean = false): View {
+        val mode = listSortRefresh[title] ?: UserDefaults.standard.string(forKey = "librarySort." + title)
+        val sortedTracks: Array<Track>
+        when (mode) {
+            "title" -> {
+                sortedTracks = tracks.sorted { it, it_1 -> it.title.localizedCaseInsensitiveCompare(it_1.title) == ComparisonResult.orderedAscending }
+            }
+            "artist" -> {
+                sortedTracks = tracks.sorted l@{ it, it_1 ->
+                    if (it.artist == it_1.artist) {
+                        return@l it.title.localizedCaseInsensitiveCompare(it_1.title) == ComparisonResult.orderedAscending
+                    }
+                    return@l it.artist.localizedCaseInsensitiveCompare(it_1.artist) == ComparisonResult.orderedAscending
+                }
+            }
+            else -> sortedTracks = tracks.sref()
+        }
         return VStack(alignment = HorizontalAlignment.leading, spacing = 4.0) { ->
             ComposeBuilder { composectx: ComposeContext ->
                 HStack(spacing = 8.0) { ->
                     ComposeBuilder { composectx: ComposeContext ->
-                        NeonPillButton(title = "すべて再生", height = 40.0) { -> player.play(tracks = tracks) }.Compose(composectx)
-                        NeonPillButton(title = "シャッフル再生", height = 40.0) { -> player.playShuffled(tracks = tracks) }.Compose(composectx)
+                        NeonPillButton(title = "すべて再生", height = 40.0) { -> player.play(tracks = sortedTracks) }.Compose(composectx)
+                        NeonPillButton(title = "シャッフル再生", height = 40.0) { -> player.playShuffled(tracks = sortedTracks) }.Compose(composectx)
                         ComposeResult.ok
                     }
                 }.Compose(composectx)
-                listHeader("${tracks.count} 曲").Compose(composectx)
+                if (canResumeAlbum && !sortedTracks.isEmpty) {
+                    Button(LocalizedStringKey(stringLiteral = "続きから再生")) { -> player.resumeAlbum(sortedTracks) }
+                        .foregroundColor(Theme.accent)
+                        .padding(Edge.Set.vertical, 6.0).Compose(composectx)
+                }
+                HStack { ->
+                    ComposeBuilder { composectx: ComposeContext ->
+                        listHeader("${tracks.count} 曲").Compose(composectx)
+                        Menu(content = { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                Button(LocalizedStringKey(stringLiteral = "元の順序")) { -> setSort("default", for_ = title) }.Compose(composectx)
+                                Button(LocalizedStringKey(stringLiteral = "曲名")) { -> setSort("title", for_ = title) }.Compose(composectx)
+                                Button(LocalizedStringKey(stringLiteral = "アーティスト名")) { -> setSort("artist", for_ = title) }.Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }, label = { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                Label(LocalizedStringKey(stringLiteral = "並べ替え"), systemImage = "arrow.up.arrow.down")
+                                    .font(Font.system(size = 12.0))
+                                    .foregroundColor(Theme.accent).Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }).Compose(composectx)
+                        ComposeResult.ok
+                    }
+                }.Compose(composectx)
                 VStack(spacing = 2.0) { ->
                     ComposeBuilder { composectx: ComposeContext ->
-                        ForEach(tracks) { track ->
+                        ForEach(sortedTracks) { track ->
                             ComposeBuilder { composectx: ComposeContext ->
-                                TrackRow(track = track, player = player, context = tracks).Compose(composectx)
+                                TrackRow(track = track, player = player, context = sortedTracks).Compose(composectx)
                                 ComposeResult.ok
                             }
                         }.Compose(composectx)
@@ -609,6 +660,12 @@ internal class LibraryDetailView: View {
                 ComposeResult.ok
             }
         }
+    }
+
+    private fun setSort(mode: String, for_: String) {
+        val title = for_
+        listSortRefresh[title] = mode
+        UserDefaults.standard.set(mode, forKey = "librarySort." + title)
     }
 
     private fun listHeader(text: String): View {
@@ -704,13 +761,14 @@ internal class LibraryDetailView: View {
         .padding(Edge.Set.vertical, 4.0)
     }
 
-    private constructor(player: PlayerModel, scope: LibraryScope, tracks: Array<Track>, onBack: () -> Unit, stack: Array<LibraryPage> = arrayOf(), barHidden: Boolean = false, privatep: Nothing? = null) {
+    private constructor(player: PlayerModel, scope: LibraryScope, tracks: Array<Track>, onBack: () -> Unit, stack: Array<LibraryPage> = arrayOf(), barHidden: Boolean = false, listSortRefresh: Dictionary<String, String> = dictionaryOf(), privatep: Nothing? = null) {
         this._player = skip.ui.Bindable(player)
         this.scope = scope
         this.tracks = tracks.sref()
         this.onBack = onBack
         this._stack = skip.ui.State(stack.sref())
         this._barHidden = skip.ui.State(barHidden)
+        this._listSortRefresh = skip.ui.State(listSortRefresh.sref())
     }
 
     constructor(player: PlayerModel, scope: LibraryScope, tracks: Array<Track>, onBack: () -> Unit): this(player = player, scope = scope, tracks = tracks, onBack = onBack, privatep = null) {
@@ -757,7 +815,7 @@ internal class TrackRow: View, MutableStruct {
                                         .font(Font.system(size = 13.0, weight = Font.Weight.medium))
                                         .foregroundColor(if (isCurrent) Theme.accent else Color.white)
                                         .lineLimit(1).Compose(composectx)
-                                    Text(if (track.isStreaming) "YouTube · ストリーミング" else "${track.artist} · ${track.sampleRateText}")
+                                    Text(if (track.isStreaming) "YouTube · ストリーミング" else "${track.artist} · ${if (track.isDownloaded) "ダウンロード済み" else "端末内"} · ${track.sampleRateText}")
                                         .font(Font.system(size = 10.0))
                                         .foregroundColor(Theme.secondaryText)
                                         .lineLimit(1).Compose(composectx)

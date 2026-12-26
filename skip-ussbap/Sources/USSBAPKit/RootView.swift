@@ -307,6 +307,12 @@ struct MiniPlayerBar: View {
                 .onTapGesture { _ in
                     player.showNowPlaying = true
                 }
+                .gesture(DragGesture(minimumDistance: 24).onEnded { value in
+                    let x = value.translation.width
+                    let y = value.translation.height
+                    guard abs(x) > 45, abs(x) > abs(y) else { return }
+                    if x < 0 { player.next() } else { player.previous() }
+                })
             } else {
                 HStack(spacing: 10) {
                     Image(systemName: "music.note")

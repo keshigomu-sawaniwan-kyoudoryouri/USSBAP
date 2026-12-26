@@ -46,6 +46,7 @@ internal class DownloadManageView: View {
                     VStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
                         ComposeBuilder { composectx: ComposeContext ->
                             header.Compose(composectx)
+                            transferStatus.Compose(composectx)
 
                             HStack(spacing = 8.0) { ->
                                 ComposeBuilder { composectx: ComposeContext ->
@@ -71,12 +72,9 @@ internal class DownloadManageView: View {
 
                                     Spacer().Compose(composectx)
 
-                                    Text({
-                                        val str = LocalizedStringKey.StringInterpolation(literalCapacity = 0, interpolationCount = 0)
-                                        str.appendInterpolation(player.downloadList.count)
-                                        str.appendLiteral(" 曲")
-                                        LocalizedStringKey(stringInterpolation = str)
-                                    }())
+                                    val totalBytes = player.downloadList.reduce(initialResult = 0.0) { it, it_1 -> it + it_1.bytes }
+                                    val megabytes = totalBytes / 1048576.0
+                                    Text("${player.downloadList.count} 曲 · " + String(format = "%.1f MB", megabytes))
                                         .font(Font.system(size = 10.0, design = Font.Design.monospaced))
                                         .foregroundColor(Theme.tertiaryText).Compose(composectx)
                                     ComposeResult.ok
@@ -155,6 +153,57 @@ internal class DownloadManageView: View {
 
         return super.Evaluate(context, options)
     }
+
+    private val transferStatus: View
+        get() {
+            return VStack(alignment = HorizontalAlignment.leading, spacing = 10.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    if (!player.downloadProgress.isEmpty) {
+                        DeckSectionTitle(text = "ダウンロード中").Compose(composectx)
+                        ForEach(player.downloadProgress.keys.sorted(), id = { it }) { id ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                val progress: Double = player.downloadProgress[id] ?: 0.0
+                                Text(player.downloadTitle(id)).foregroundColor(Color.white).lineLimit(1).Compose(composectx)
+                                if (progress > 0.0) {
+                                    ProgressView(value = progress).tint(Theme.accent).Compose(composectx)
+                                } else {
+                                    ProgressView().tint(Theme.accent).Compose(composectx)
+                                }
+                                ComposeResult.ok
+                            }
+                        }.Compose(composectx)
+                    }
+                    if (!player.downloadErrors.isEmpty) {
+                        DeckSectionTitle(text = "ダウンロードできなかった曲").Compose(composectx)
+                        ForEach(player.downloadErrors.keys.sorted(), id = { it }) { id ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                HStack { ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
+                                            ComposeBuilder { composectx: ComposeContext ->
+                                                Text(player.downloadTitle(id)).foregroundColor(Color.white).lineLimit(1).Compose(composectx)
+                                                Text(player.downloadErrors[id] ?: "")
+                                                    .font(Font.system(size = 11.0))
+                                                    .foregroundColor(Theme.alert).Compose(composectx)
+                                                ComposeResult.ok
+                                            }
+                                        }.Compose(composectx)
+                                        Spacer().Compose(composectx)
+                                        if (player.canRetryDownload(id)) {
+                                            Button(LocalizedStringKey(stringLiteral = "再試行")) { -> player.retryDownload(id) }
+                                                .foregroundColor(Theme.accent).Compose(composectx)
+                                        }
+                                        ComposeResult.ok
+                                    }
+                                }.Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }.Compose(composectx)
+                    }
+                    ComposeResult.ok
+                }
+            }
+        }
 
     private val header: View
         get() {

@@ -55,6 +55,12 @@ internal class SettingsView: View {
             _showDownloadManager.wrappedValue = newValue
         }
     private var _showDownloadManager: skip.ui.State<Boolean>
+    private var confirmBackupImport: Boolean
+        get() = _confirmBackupImport.wrappedValue
+        set(newValue) {
+            _confirmBackupImport.wrappedValue = newValue
+        }
+    private var _confirmBackupImport: skip.ui.State<Boolean>
 
     override fun body(): View {
         return ComposeBuilder { composectx: ComposeContext ->
@@ -68,6 +74,21 @@ internal class SettingsView: View {
                                 .padding(Edge.Set.top, 4.0).Compose(composectx)
 
                             NeonRowButton(title = "再生設定", detail = player.outputTitle) { -> showPlaybackSettings = true }.Compose(composectx)
+
+                            MiniSectionLabel(text = "バックアップ").Compose(composectx)
+                            NeonRowButton(title = "バックアップを保存", detail = "設定とプレイリスト") { -> player.exportBackup() }.Compose(composectx)
+                            NeonRowButton(title = "バックアップを読み込む", detail = "プレイリストを追加") { -> confirmBackupImport = true }
+                                .confirmationDialog(LocalizedStringKey(stringLiteral = "バックアップを復元しますか？"), isPresented = Binding({ _confirmBackupImport.wrappedValue }, { it -> _confirmBackupImport.wrappedValue = it }), actions = { ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        Button(LocalizedStringKey(stringLiteral = "ファイルを選ぶ")) { -> player.importBackup() }.Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }, message = { ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        Text(LocalizedStringKey(stringLiteral = "バックアップ内の設定を適用し、重複しないプレイリストを追加します。")).Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }).Compose(composectx)
 
                             MiniSectionLabel(text = "YOUTUBE")
                                 .padding(Edge.Set.top, 10.0).Compose(composectx)
@@ -229,6 +250,9 @@ internal class SettingsView: View {
         val rememberedshowDownloadManager by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showDownloadManager) }
         _showDownloadManager = rememberedshowDownloadManager
 
+        val rememberedconfirmBackupImport by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_confirmBackupImport) }
+        _confirmBackupImport = rememberedconfirmBackupImport
+
         this.dismiss = EnvironmentValues.shared.dismiss
 
         return super.Evaluate(context, options)
@@ -323,13 +347,14 @@ internal class SettingsView: View {
             .padding(Edge.Set.bottom, 4.0)
         }
 
-    private constructor(player: PlayerModel, showPlaybackSettings: Boolean = false, showLicenses: Boolean = false, showDisclosure: Boolean = false, showStreamQuality: Boolean = false, showDownloadManager: Boolean = false, privatep: Nothing? = null) {
+    private constructor(player: PlayerModel, showPlaybackSettings: Boolean = false, showLicenses: Boolean = false, showDisclosure: Boolean = false, showStreamQuality: Boolean = false, showDownloadManager: Boolean = false, confirmBackupImport: Boolean = false, privatep: Nothing? = null) {
         this._player = skip.ui.Bindable(player)
         this._showPlaybackSettings = skip.ui.State(showPlaybackSettings)
         this._showLicenses = skip.ui.State(showLicenses)
         this._showDisclosure = skip.ui.State(showDisclosure)
         this._showStreamQuality = skip.ui.State(showStreamQuality)
         this._showDownloadManager = skip.ui.State(showDownloadManager)
+        this._confirmBackupImport = skip.ui.State(confirmBackupImport)
     }
 
     constructor(player: PlayerModel): this(player = player, privatep = null) {
@@ -455,10 +480,32 @@ internal class PlaybackSettingsView: View {
                     Toggle(LocalizedStringKey(stringLiteral = "USB DACのビットパーフェクト出力"), isOn = Binding({ _player.wrappedValue.usbBitPerfectEnabled }, { it -> _player.wrappedValue.usbBitPerfectEnabled = it }))
                         .tint(Theme.accent).Compose(composectx)
                     infoRow("デバイス", player.outputDetail).Compose(composectx)
+                    if (!player.usbFormats.isEmpty) {
+                        DisclosureGroup(LocalizedStringKey(stringLiteral = "DACが対応するビットパーフェクト形式")) { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                ForEach(player.usbFormats, id = { it }) { format ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        Text(format).font(Font.system(size = 11.0)).foregroundColor(Theme.secondaryText).Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }.Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }.Compose(composectx)
+                    }
                     infoRow("ACTIVE ROUTE", player.activeRouteText.uppercased()).Compose(composectx)
-                    infoRow("出力レート", player.outputRateText).Compose(composectx)
+                    if (player.current != null && player.routeLine.contains("BIT-PERFECT")) {
+                        Button(LocalizedStringKey(stringLiteral = "この曲を標準出力で続ける")) { -> player.resumeOnSystemOutput() }
+                            .foregroundColor(Theme.accent).Compose(composectx)
+                    }
                     player.current.sref()?.let { track ->
-                        infoRow("ソース", track.formatLine).Compose(composectx)
+                        infoRow("音源", "${track.sampleRateText} / ${track.bitDepthText}").Compose(composectx)
+                    }
+                    infoRow("出力レート", player.outputRateText).Compose(composectx)
+                    if (player.routeLine.contains("FORMAT UNAVAILABLE")) {
+                        Text(LocalizedStringKey(stringLiteral = "このDACと音源の形式ではビットパーフェクト出力を開始できません。"))
+                            .font(Font.system(size = 10.0))
+                            .foregroundColor(Theme.secondaryText).Compose(composectx)
                     }
                     ComposeResult.ok
                 }
@@ -469,6 +516,18 @@ internal class PlaybackSettingsView: View {
         get() {
             return ShellCard { ->
                 ComposeBuilder { composectx: ComposeContext ->
+                    Toggle(LocalizedStringKey(stringLiteral = "標準出力でギャップレス再生を優先"), isOn = Binding({ _player.wrappedValue.gaplessPreferred }, { it -> _player.wrappedValue.gaplessPreferred = it }))
+                        .tint(Theme.accent).Compose(composectx)
+                    Text(LocalizedStringKey(stringLiteral = "対応する連続トラックで有効です。USBビットパーフェクト、ALAC・DSDの専用経路は対象外です。"))
+                        .font(Font.system(size = 10.0))
+                        .foregroundColor(Theme.secondaryText).Compose(composectx)
+
+                    Toggle(LocalizedStringKey(stringLiteral = "キューの最後に似た曲を再生"), isOn = Binding({ _player.wrappedValue.autoplayRelated }, { it -> _player.wrappedValue.autoplayRelated = it }))
+                        .tint(Theme.accent).Compose(composectx)
+                    Text(LocalizedStringKey(stringLiteral = "YouTubeの曲を聴き終えたときに関連曲を追加します。"))
+                        .font(Font.system(size = 10.0))
+                        .foregroundColor(Theme.secondaryText).Compose(composectx)
+
                     Toggle(isOn = Binding({ _player.wrappedValue.repeatEnabled }, { it -> _player.wrappedValue.repeatEnabled = it })) { ->
                         ComposeBuilder { composectx: ComposeContext ->
                             VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->

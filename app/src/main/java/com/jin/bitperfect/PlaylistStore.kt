@@ -10,39 +10,38 @@ object PlaylistStore {
     private const val KEY = "playlists_json"
 
     fun load(context: Context): MutableList<Playlist> {
-        val result = mutableListOf<Playlist>()
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return result
-        return try {
-            val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
-                val songs = mutableListOf<MusicItem>()
-                val songArr = obj.optJSONArray("songs") ?: JSONArray()
-                for (j in 0 until songArr.length()) {
-                    val s = songArr.optJSONObject(j) ?: continue
-                    val uriText = s.optString("uri", "")
-                    if (uriText.isBlank()) continue
-                    songs.add(MusicItem(
-                        id = s.optLong("id", 0L),
-                        title = s.optString("title", ""),
-                        artist = s.optString("artist", ""),
-                        album = s.optString("album", ""),
-                        trackNumber = s.optInt("trackNum", 0),
-                        duration = s.optLong("duration", 0L),
-                        contentUri = Uri.parse(uriText),
-                        albumArtUri = s.optString("art", "").takeIf { it.isNotEmpty() }?.let(Uri::parse),
-                        format = s.optString("format", "")
-                    ))
-                }
-                result.add(Playlist(obj.optLong("id", 0L), obj.optString("name", ""), songs, obj.optString("sourceID", "")))
-            }
-            result
-        } catch (_: Exception) {
-            mutableListOf()
-        }
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return mutableListOf()
+        return runCatching { decode(JSONArray(raw)) }.getOrDefault(mutableListOf())
     }
 
-    fun save(context: Context, playlists: List<Playlist>) {
+    fun decode(arr: JSONArray): MutableList<Playlist> {
+        val result = mutableListOf<Playlist>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            val songs = mutableListOf<MusicItem>()
+            val songArr = obj.optJSONArray("songs") ?: JSONArray()
+            for (j in 0 until songArr.length()) {
+                val s = songArr.optJSONObject(j) ?: continue
+                val uriText = s.optString("uri", "")
+                if (uriText.isBlank()) continue
+                songs.add(MusicItem(
+                    id = s.optLong("id", 0L),
+                    title = s.optString("title", ""),
+                    artist = s.optString("artist", ""),
+                    album = s.optString("album", ""),
+                    trackNumber = s.optInt("trackNum", 0),
+                    duration = s.optLong("duration", 0L),
+                    contentUri = Uri.parse(uriText),
+                    albumArtUri = s.optString("art", "").takeIf { it.isNotEmpty() }?.let(Uri::parse),
+                    format = s.optString("format", "")
+                ))
+            }
+            result.add(Playlist(obj.optLong("id", 0L), obj.optString("name", ""), songs, obj.optString("sourceID", "")))
+        }
+        return result
+    }
+
+    fun encode(playlists: List<Playlist>): JSONArray {
         val arr = JSONArray()
         playlists.forEach { pl ->
             val obj = JSONObject()
@@ -66,9 +65,13 @@ object PlaylistStore {
             obj.put("songs", songArr)
             arr.put(obj)
         }
+        return arr
+    }
+
+    fun save(context: Context, playlists: List<Playlist>) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY, arr.toString())
+            .putString(KEY, encode(playlists).toString())
             .apply()
     }
 }

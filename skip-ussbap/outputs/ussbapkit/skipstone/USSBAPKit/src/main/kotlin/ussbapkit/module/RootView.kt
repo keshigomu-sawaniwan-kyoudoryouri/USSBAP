@@ -525,7 +525,19 @@ internal class MiniPlayerBar: View {
                                     ComposeResult.ok
                                 }
                             }
-                            .onTapGesture { _ -> player.showNowPlaying = true }.Compose(composectx)
+                            .onTapGesture { _ -> player.showNowPlaying = true }
+                            .gesture(DragGesture(minimumDistance = 24.0).onEnded l@{ value ->
+                                val x = value.translation.width
+                                val y = value.translation.height
+                                if ((abs(x) <= 45) || (abs(x) <= abs(y))) {
+                                    return@l
+                                }
+                                if (x < 0) {
+                                    player.next()
+                                } else {
+                                    player.previous()
+                                }
+                            }).Compose(composectx)
                         } else {
                             return@l HStack(spacing = 10.0) { ->
                                 ComposeBuilder { composectx: ComposeContext ->

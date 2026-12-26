@@ -534,6 +534,12 @@ internal class UpNextPanel: View {
     internal var _tab: Binding<UpNextTab>
     internal val onClose: () -> Unit
 
+    private var followsLyrics: Boolean
+        get() = _followsLyrics.wrappedValue
+        set(newValue) {
+            _followsLyrics.wrappedValue = newValue
+        }
+    private var _followsLyrics: skip.ui.State<Boolean>
     private var dragOffset: Double
         get() = _dragOffset.wrappedValue
         set(newValue) {
@@ -586,6 +592,9 @@ internal class UpNextPanel: View {
     @Composable
     @Suppress("UNCHECKED_CAST")
     override fun Evaluate(context: ComposeContext, options: Int): kotlin.collections.List<Renderable> {
+        val rememberedfollowsLyrics by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_followsLyrics) }
+        _followsLyrics = rememberedfollowsLyrics
+
         val remembereddragOffset by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Double>, Any>) { mutableStateOf(_dragOffset) }
         _dragOffset = remembereddragOffset
 
@@ -741,86 +750,147 @@ internal class UpNextPanel: View {
 
     private val queueList: View
         get() {
-            return ScrollView(showsIndicators = false) { ->
+            return VStack(spacing = 0.0) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    LazyVStack(spacing = 0.0) { ->
+                    HStack { ->
                         ComposeBuilder { composectx: ComposeContext ->
-                            if (player.queueTracks.isEmpty) {
-                                Text(LocalizedStringKey(stringLiteral = "キューは空です"))
-                                    .font(Font.system(size = 12.0))
-                                    .foregroundColor(Theme.secondaryText)
-                                    .padding(Edge.Set.top, 40.0).Compose(composectx)
+                            if (player.canUndoQueueRemoval) {
+                                Button(LocalizedStringKey(stringLiteral = "削除を元に戻す")) { -> player.undoQueueRemoval() }
+                                    .foregroundColor(Theme.accent).Compose(composectx)
                             }
-
-                            ForEach(Array(player.queueTracks.enumerated()), id = { it.element.id }) { (index, track) ->
+                            Spacer().Compose(composectx)
+                            Menu(content = { ->
                                 ComposeBuilder { composectx: ComposeContext ->
-                                    queueRow(index = index, track = track).Compose(composectx)
-
-                                    Rectangle()
-                                        .fill(Theme.hairline)
-                                        .frame(height = 1.0)
-                                        .padding(Edge.Set.leading, 68.0).Compose(composectx)
+                                    Button(LocalizedStringKey(stringLiteral = "15分")) { -> player.setSleepTimer(minutes = 15) }.Compose(composectx)
+                                    Button(LocalizedStringKey(stringLiteral = "30分")) { -> player.setSleepTimer(minutes = 30) }.Compose(composectx)
+                                    Button(LocalizedStringKey(stringLiteral = "60分")) { -> player.setSleepTimer(minutes = 60) }.Compose(composectx)
+                                    Button(LocalizedStringKey(stringLiteral = "この曲の終わり")) { -> player.setSleepTimer(minutes = -1) }.Compose(composectx)
+                                    if (player.sleepTimerLabel != null) {
+                                        Button(LocalizedStringKey(stringLiteral = "タイマーを解除")) { -> player.setSleepTimer(minutes = 0) }.Compose(composectx)
+                                    }
                                     ComposeResult.ok
                                 }
-                            }.Compose(composectx)
+                            }, label = { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Label(player.sleepTimerLabel ?: "スリープタイマー", systemImage = "moon")
+                                        .foregroundColor(Theme.accent).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }).Compose(composectx)
                             ComposeResult.ok
                         }
                     }
-                    .padding(Edge.Set.top, 4.0)
-                    .padding(Edge.Set.bottom, 24.0).Compose(composectx)
+                    .padding(Edge.Set.horizontal, 16.0)
+                    .padding(Edge.Set.vertical, 8.0).Compose(composectx)
+
+                    ScrollView(showsIndicators = false) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            LazyVStack(spacing = 0.0) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    if (player.queueTracks.isEmpty) {
+                                        Text(LocalizedStringKey(stringLiteral = "キューは空です"))
+                                            .foregroundColor(Theme.secondaryText)
+                                            .padding(Edge.Set.top, 40.0).Compose(composectx)
+                                    }
+                                    ForEach(Array(player.queueTracks.enumerated()), id = { it.offset }) { (offset, track) ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            if (offset < player.queueIndices.count) {
+                                                val index = player.queueIndices[offset]
+                                                if (index == player.queueCurrentIndex || index == player.queueCurrentIndex + 1) {
+                                                    Text(if (index == player.queueCurrentIndex) "現在再生中" else "次に再生")
+                                                        .font(Font.system(size = 12.0, weight = Font.Weight.bold))
+                                                        .foregroundColor(Theme.accent)
+                                                        .frame(maxWidth = Double.infinity, alignment = Alignment.leading)
+                                                        .padding(Edge.Set.horizontal, 16.0)
+                                                        .padding(Edge.Set.top, 8.0).Compose(composectx)
+                                                }
+                                                queueRow(index = index, track = track).Compose(composectx)
+                                                Rectangle().fill(Theme.hairline).frame(height = 1.0).padding(Edge.Set.leading, 68.0).Compose(composectx)
+                                            }
+                                            ComposeResult.ok
+                                        }
+                                    }.Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }
+                            .padding(Edge.Set.bottom, 24.0).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
                     ComposeResult.ok
                 }
             }
         }
 
     private fun queueRow(index: Int, track: Track): View {
-        val isCurrent = track.id == player.current?.id
-
-        return Button(action = l@{ ->
-            if (isCurrent) {
-                return@l
-            }
-            player.select(track, context = player.queueTracks)
-        }, label = { ->
+        val isCurrent = index == player.queueCurrentIndex
+        return HStack(spacing = 10.0) { ->
             ComposeBuilder { composectx: ComposeContext ->
-                HStack(spacing = 12.0) { ->
+                Button(action = { -> player.jumpToQueueItem(at = index) }) { ->
                     ComposeBuilder { composectx: ComposeContext ->
-                        ArtworkView(track = track, size = 40.0, corner = 3.0).Compose(composectx)
-
-                        VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
+                        HStack(spacing = 12.0) { ->
                             ComposeBuilder { composectx: ComposeContext ->
-                                Text(track.title)
-                                    .font(Font.system(size = 14.0, weight = if (isCurrent) Font.Weight.semibold else Font.Weight.regular))
-                                    .foregroundColor(if (isCurrent) Theme.accent else Color.white)
-                                    .lineLimit(1).Compose(composectx)
-                                Text(track.artist)
-                                    .font(Font.system(size = 11.0))
-                                    .foregroundColor(Theme.secondaryText)
-                                    .lineLimit(1).Compose(composectx)
+                                ArtworkView(track = track, size = 40.0, corner = 3.0).Compose(composectx)
+                                VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        Text(track.title)
+                                            .font(Font.system(size = 14.0, weight = if (isCurrent) Font.Weight.semibold else Font.Weight.regular))
+                                            .foregroundColor(if (isCurrent) Theme.accent else Color.white)
+                                            .lineLimit(1).Compose(composectx)
+                                        Text(track.artist)
+                                            .font(Font.system(size = 11.0))
+                                            .foregroundColor(Theme.secondaryText)
+                                            .lineLimit(1).Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }.Compose(composectx)
+                                Spacer(minLength = 4.0).Compose(composectx)
                                 ComposeResult.ok
                             }
-                        }.Compose(composectx)
-
-                        Spacer(minLength = 8.0).Compose(composectx)
-
-                        if (isCurrent) {
-                            Image(systemName = "speaker.wave.2.fill")
-                                .font(Font.system(size = 11.0, weight = Font.Weight.semibold))
-                                .foregroundColor(Theme.accent).Compose(composectx)
-                        } else {
-                            Text(track.durationText)
-                                .font(Font.system(size = 11.0, design = Font.Design.monospaced))
-                                .foregroundColor(Theme.secondaryText).Compose(composectx)
                         }
+                        .frame(maxWidth = Double.infinity, alignment = Alignment.leading).Compose(composectx)
                         ComposeResult.ok
                     }
                 }
-                .padding(Edge.Set.horizontal, 16.0)
-                .frame(height = 60.0).Compose(composectx)
+                .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+                if (index > player.queueCurrentIndex) {
+                    Image(systemName = "line.3.horizontal")
+                        .foregroundColor(Theme.secondaryText)
+                        .frame(width = 28.0, height = 44.0)
+                        .accessibilityLabel(LocalizedStringKey(stringLiteral = "ドラッグで並べ替え"))
+                        .gesture(DragGesture(minimumDistance = 12.0).onEnded { value ->
+                            val rows = Int((value.translation.height / 60).rounded())
+                            val destination = min(max(index + rows, player.queueCurrentIndex + 1), player.queueIndices.last ?: index)
+                            player.moveQueueItem(from = index, to = destination)
+                        }).Compose(composectx)
+                    Menu(content = { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            if (index > player.queueCurrentIndex + 1) {
+                                Button(LocalizedStringKey(stringLiteral = "次に移動")) { -> player.moveQueueItem(from = index, to = player.queueCurrentIndex + 1) }.Compose(composectx)
+                                Button(LocalizedStringKey(stringLiteral = "1つ上へ")) { -> player.moveQueueItem(from = index, to = index - 1) }.Compose(composectx)
+                            }
+                            if (index < (player.queueIndices.last ?: index)) {
+                                Button(LocalizedStringKey(stringLiteral = "1つ下へ")) { -> player.moveQueueItem(from = index, to = index + 1) }.Compose(composectx)
+                            }
+                            Button(LocalizedStringKey(stringLiteral = "キューから削除"), role = ButtonRole.destructive) { -> player.removeQueueItem(at = index) }.Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }, label = { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            Image(systemName = "ellipsis").frame(width = 44.0, height = 44.0)
+                                .foregroundColor(Theme.secondaryText).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    })
+                    .accessibilityLabel(LocalizedStringKey(stringLiteral = "キューの操作")).Compose(composectx)
+                } else if (isCurrent) {
+                    Image(systemName = "speaker.wave.2.fill").foregroundColor(Theme.accent).Compose(composectx)
+                }
                 ComposeResult.ok
             }
-        })
-        .buttonStyle(PlainButtonStyle.plain)
+        }
+        .padding(Edge.Set.horizontal, 16.0)
+        .frame(height = 60.0)
     }
 
     private fun lyricsView(): View {
@@ -916,49 +986,70 @@ internal class UpNextPanel: View {
             ComposeBuilder { composectx: ComposeContext ->
                 ScrollViewReader { proxy ->
                     ComposeBuilder { composectx: ComposeContext ->
-                        ScrollView(showsIndicators = false) { ->
+                        VStack(spacing = 0.0) { ->
                             ComposeBuilder { composectx: ComposeContext ->
-                                // LazyVStack (not VStack): only lazy containers register
-                                // ScrollViewReader scrollTo on the Android backend.
-                                LazyVStack(alignment = HorizontalAlignment.leading, spacing = if (lyrics.isSynced) 16.0 else 10.0) { ->
-                                    ComposeBuilder { composectx: ComposeContext ->
-                                        if (lyrics.isSynced) {
-                                            ForEach(Array(lyrics.lines.enumerated()), id = { it.offset }) { (index, line) ->
-                                                ComposeBuilder { composectx: ComposeContext ->
-                                                    lyricLine(index = index, line = line)
-                                                        .id(index).Compose(composectx)
-                                                    ComposeResult.ok
-                                                }
-                                            }.Compose(composectx)
-                                        } else {
-                                            Text(lyrics.text)
-                                                .font(Font.system(size = player.lyricsFontSize - 1))
-                                                .lineSpacing(6.0)
-                                                .foregroundColor(Color.white.opacity(0.92))
-                                                .frame(maxWidth = Double.infinity, alignment = Alignment.leading).Compose(composectx)
+                                if (lyrics.isSynced && !followsLyrics) {
+                                    Button(LocalizedStringKey(stringLiteral = "現在の歌詞へ")) { ->
+                                        followsLyrics = true
+                                        if (currentLyricIndex >= 0) {
+                                            proxy.scrollTo(currentLyricIndex, anchor = UnitPoint.center)
                                         }
+                                    }
+                                    .foregroundColor(Theme.accent)
+                                    .padding(Edge.Set.vertical, 8.0).Compose(composectx)
+                                }
+                                ScrollView(showsIndicators = false) { ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        // LazyVStack (not VStack): only lazy containers register
+                                        // ScrollViewReader scrollTo on the Android backend.
+                                        LazyVStack(alignment = HorizontalAlignment.leading, spacing = if (lyrics.isSynced) 16.0 else 10.0) { ->
+                                            ComposeBuilder { composectx: ComposeContext ->
+                                                if (lyrics.isSynced) {
+                                                    ForEach(Array(lyrics.lines.enumerated()), id = { it.offset }) { (index, line) ->
+                                                        ComposeBuilder { composectx: ComposeContext ->
+                                                            lyricLine(index = index, line = line)
+                                                                .id(index).Compose(composectx)
+                                                            ComposeResult.ok
+                                                        }
+                                                    }.Compose(composectx)
+                                                } else {
+                                                    Text(lyrics.text)
+                                                        .font(Font.system(size = player.lyricsFontSize - 1))
+                                                        .lineSpacing(6.0)
+                                                        .foregroundColor(Color.white.opacity(0.92))
+                                                        .frame(maxWidth = Double.infinity, alignment = Alignment.leading).Compose(composectx)
+                                                }
 
-                                        Color.clear.frame(height = 72.0).Compose(composectx)
+                                                Color.clear.frame(height = 72.0).Compose(composectx)
+                                                ComposeResult.ok
+                                            }
+                                        }
+                                        .padding(Edge.Set.horizontal, 20.0)
+                                        .padding(Edge.Set.top, 10.0).Compose(composectx)
                                         ComposeResult.ok
                                     }
                                 }
-                                .padding(Edge.Set.horizontal, 20.0)
-                                .padding(Edge.Set.top, 10.0).Compose(composectx)
+                                .simultaneousGesture(DragGesture(minimumDistance = 12.0).onChanged { value ->
+                                    if (abs(value.translation.height) > abs(value.translation.width)) {
+                                        followsLyrics = false
+                                    }
+                                })
+                                .onAppear l@{ ->
+                                    if (!lyrics.isSynced || (currentLyricIndex < 0)) {
+                                        return@l
+                                    }
+                                    proxy.scrollTo(currentLyricIndex, anchor = UnitPoint.center)
+                                }
+                                .onChange(of = currentLyricIndex) l@{ index ->
+                                    if (!lyrics.isSynced || !followsLyrics || (index < 0)) {
+                                        return@l
+                                    }
+                                    withAnimation(Animation.easeOut(duration = 0.25)) { -> proxy.scrollTo(index, anchor = UnitPoint.center) }
+                                }.Compose(composectx)
                                 ComposeResult.ok
                             }
                         }
-                        .onAppear l@{ ->
-                            if (!lyrics.isSynced || (currentLyricIndex < 0)) {
-                                return@l
-                            }
-                            proxy.scrollTo(currentLyricIndex, anchor = UnitPoint.center)
-                        }
-                        .onChange(of = currentLyricIndex) l@{ index ->
-                            if (!lyrics.isSynced || (index < 0)) {
-                                return@l
-                            }
-                            withAnimation(Animation.easeOut(duration = 0.25)) { -> proxy.scrollTo(index, anchor = UnitPoint.center) }
-                        }.Compose(composectx)
+                        .onChange(of = player.current?.id) { _ -> followsLyrics = true }.Compose(composectx)
                         ComposeResult.ok
                     }
                 }.Compose(composectx)
@@ -995,7 +1086,10 @@ internal class UpNextPanel: View {
         val isCurrent = index == currentLyricIndex
         val base = player.lyricsFontSize
 
-        return Button(action = { -> player.seek(to = line.time) }, label = { ->
+        return Button(action = { ->
+            followsLyrics = true
+            player.seek(to = line.time)
+        }, label = { ->
             ComposeBuilder { composectx: ComposeContext ->
                 Text(line.text)
                     .font(Font.system(size = if (isCurrent) base + 2.0 else base, weight = if (isCurrent) Font.Weight.semibold else Font.Weight.regular))
@@ -1024,10 +1118,11 @@ internal class UpNextPanel: View {
             return index
         }
 
-    private constructor(player: PlayerModel, tab: Binding<UpNextTab>, onClose: () -> Unit, dragOffset: Double = 0.0, privatep: Nothing? = null) {
+    private constructor(player: PlayerModel, tab: Binding<UpNextTab>, onClose: () -> Unit, followsLyrics: Boolean = true, dragOffset: Double = 0.0, privatep: Nothing? = null) {
         this._player = skip.ui.Bindable(player)
         this._tab = tab
         this.onClose = onClose
+        this._followsLyrics = skip.ui.State(followsLyrics)
         this._dragOffset = skip.ui.State(dragOffset)
     }
 

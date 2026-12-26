@@ -78,6 +78,188 @@ class PlayerModel: ObservableObject {
             _queueTracks.wrappedValue = newValue.sref()
         }
     internal var _queueTracks: skip.model.Published<Array<Track>> = skip.model.Published(arrayOf())
+    internal var queueIndices: Array<Int>
+        get() = _queueIndices.wrappedValue.sref({ this.queueIndices = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _queueIndices.wrappedValue = newValue.sref()
+        }
+    internal var _queueIndices: skip.model.Published<Array<Int>> = skip.model.Published(arrayOf())
+    internal var queueCurrentIndex: Int
+        get() = _queueCurrentIndex.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _queueCurrentIndex.wrappedValue = newValue
+        }
+    internal var _queueCurrentIndex: skip.model.Published<Int> = skip.model.Published(-1)
+    internal var canUndoQueueRemoval: Boolean
+        get() = _canUndoQueueRemoval.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _canUndoQueueRemoval.wrappedValue = newValue
+        }
+    internal var _canUndoQueueRemoval: skip.model.Published<Boolean> = skip.model.Published(false)
+    internal var sleepTimerLabel: String?
+        get() = _sleepTimerLabel.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _sleepTimerLabel.wrappedValue = newValue
+        }
+    internal var _sleepTimerLabel: skip.model.Published<String?> = skip.model.Published(null)
+    var autoplayRelated: Boolean
+        get() = _autoplayRelated.wrappedValue
+        set(newValue) {
+            val oldValue = this.autoplayRelated
+            objectWillChange.send()
+            _autoplayRelated.wrappedValue = newValue
+            if (!suppresssideeffects) {
+                if (oldValue != autoplayRelated) {
+                    UserDefaults.standard.set(autoplayRelated, forKey = "autoplayRelated")
+                    sharedPlayerBridge?.setAutoplayRelated(autoplayRelated)
+                }
+            }
+        }
+    var _autoplayRelated: skip.model.Published<Boolean> = skip.model.Published(UserDefaults.standard.bool(forKey = "autoplayRelated"))
+
+    internal fun saveYouTubeToPlaylist(video: YouTubeVideo, playlist: PlaylistSummary) {
+        sharedPlayerBridge?.saveYouTubeToPlaylist(video, playlist = playlist)
+    }
+    internal var accountPreview: Array<YouTubeVideo>
+        get() = _accountPreview.wrappedValue.sref({ this.accountPreview = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _accountPreview.wrappedValue = newValue.sref()
+        }
+    internal var _accountPreview: skip.model.Published<Array<YouTubeVideo>> = skip.model.Published(arrayOf())
+    internal var accountPreviewLoading: Boolean
+        get() = _accountPreviewLoading.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _accountPreviewLoading.wrappedValue = newValue
+        }
+    internal var _accountPreviewLoading: skip.model.Published<Boolean> = skip.model.Published(false)
+    internal var accountPreviewError: String?
+        get() = _accountPreviewError.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _accountPreviewError.wrappedValue = newValue
+        }
+    internal var _accountPreviewError: skip.model.Published<String?> = skip.model.Published(null)
+    private var accountPreviewID: String? = null
+
+    internal fun jumpToQueueItem(at: Int) {
+        val index = at
+        sharedPlayerBridge?.jumpToQueueItem(at = index)
+    }
+    internal fun moveQueueItem(from: Int, to: Int) {
+        val index = from
+        val destination = to
+        sharedPlayerBridge?.moveQueueItem(from = index, to = destination)
+    }
+    internal fun removeQueueItem(at: Int) {
+        val index = at
+        sharedPlayerBridge?.removeQueueItem(at = index)
+    }
+    internal fun undoQueueRemoval() {
+        sharedPlayerBridge?.undoQueueRemoval()
+    }
+    internal fun queueYouTube(video: YouTubeVideo, next: Boolean) {
+        sharedPlayerBridge?.queueYouTube(video, next = next)
+    }
+    internal fun setSleepTimer(minutes: Int) {
+        sharedPlayerBridge?.setSleepTimer(minutes = minutes)
+    }
+
+    fun didUpdateQueueControls(indices: Array<Int>, currentIndex: Int, canUndo: Boolean, sleepTimer: String?) {
+        if (queueIndices != indices) {
+            queueIndices = indices
+        }
+        if (queueCurrentIndex != currentIndex) {
+            queueCurrentIndex = currentIndex
+        }
+        if (canUndoQueueRemoval != canUndo) {
+            canUndoQueueRemoval = canUndo
+        }
+        if (sleepTimerLabel != sleepTimer) {
+            sleepTimerLabel = sleepTimer
+        }
+    }
+
+    internal var catalogResults: Array<AccountMix>
+        get() = _catalogResults.wrappedValue.sref({ this.catalogResults = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _catalogResults.wrappedValue = newValue.sref()
+        }
+    internal var _catalogResults: skip.model.Published<Array<AccountMix>> = skip.model.Published(arrayOf())
+    internal var catalogQuery: String
+        get() = _catalogQuery.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _catalogQuery.wrappedValue = newValue
+        }
+    internal var _catalogQuery: skip.model.Published<String> = skip.model.Published("")
+    internal var catalogKind: String
+        get() = _catalogKind.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _catalogKind.wrappedValue = newValue
+        }
+    internal var _catalogKind: skip.model.Published<String> = skip.model.Published("")
+    internal var catalogLoading: Boolean
+        get() = _catalogLoading.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _catalogLoading.wrappedValue = newValue
+        }
+    internal var _catalogLoading: skip.model.Published<Boolean> = skip.model.Published(false)
+    internal var catalogError: String?
+        get() = _catalogError.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _catalogError.wrappedValue = newValue
+        }
+    internal var _catalogError: skip.model.Published<String?> = skip.model.Published(null)
+
+    internal fun searchCatalog(query: String, kind: String) {
+        catalogQuery = query
+        catalogKind = kind
+        catalogLoading = true
+        catalogResults = arrayOf()
+        catalogError = null
+        sharedPlayerBridge?.searchCatalog(query, kind = kind)
+    }
+
+    fun didSearchCatalog(query: String, kind: String, results: Array<AccountMix>, error: String?) {
+        if ((catalogQuery != query) || (catalogKind != kind)) {
+            return
+        }
+        catalogLoading = false
+        catalogResults = results
+        catalogError = error
+    }
+
+    internal fun loadAccountMixPreview(mix: AccountMix, requireLogin: Boolean = true) {
+        accountPreviewID = mix.id
+        accountPreview = arrayOf()
+        accountPreviewLoading = true
+        accountPreviewError = null
+        sharedPlayerBridge?.loadAccountMixPreview(mix, requireLogin = requireLogin)
+    }
+
+    fun didLoadAccountMixPreview(id: String, videos: Array<YouTubeVideo>, error: String?) {
+        if (accountPreviewID != id) {
+            return
+        }
+        accountPreviewLoading = false
+        accountPreview = videos
+        accountPreviewError = error
+    }
+
+    internal fun playAccountPreview(startingAt: Int) {
+        val index = startingAt
+        sharedPlayerBridge?.playAccountPreview(startingAt = index)
+    }
 
     internal var youtubeResults: Array<YouTubeVideo>
         get() = _youtubeResults.wrappedValue.sref({ this.youtubeResults = it })
@@ -290,6 +472,21 @@ class PlayerModel: ObservableObject {
             _downloadErrors.wrappedValue = newValue.sref()
         }
     internal var _downloadErrors: skip.model.Published<Dictionary<String, String>> = skip.model.Published(dictionaryOf())
+    private var downloadRequests: Dictionary<String, YouTubeVideo> = dictionaryOf()
+        get() = field.sref({ this.downloadRequests = it })
+        set(newValue) {
+            field = newValue.sref()
+        }
+
+    internal fun downloadTitle(id: String): String {
+        return downloadRequests[id]?.title ?: id
+    }
+    internal fun canRetryDownload(id: String): Boolean = downloadRequests[id] != null
+    internal fun retryDownload(id: String) {
+        downloadRequests[id]?.let { video ->
+            downloadYouTube(video, autoplay = false)
+        }
+    }
     internal var isBufferingStream: Boolean
         get() = _isBufferingStream.wrappedValue
         private set(newValue) {
@@ -508,6 +705,110 @@ class PlayerModel: ObservableObject {
     internal val dspEnabled: Boolean
         get() = eqApplied || aiRestorationStatus == AIRestorationStatus.active
 
+    internal var usbFormats: Array<String>
+        get() = _usbFormats.wrappedValue.sref({ this.usbFormats = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _usbFormats.wrappedValue = newValue.sref()
+        }
+    internal var _usbFormats: skip.model.Published<Array<String>> = skip.model.Published(arrayOf())
+    var gaplessPreferred: Boolean
+        get() = _gaplessPreferred.wrappedValue
+        set(newValue) {
+            val oldValue = this.gaplessPreferred
+            objectWillChange.send()
+            _gaplessPreferred.wrappedValue = newValue
+            if (!suppresssideeffects) {
+                if (oldValue != gaplessPreferred) {
+                    sharedPlayerBridge?.setGaplessPreferred(gaplessPreferred)
+                }
+            }
+        }
+    var _gaplessPreferred: skip.model.Published<Boolean> = skip.model.Published(false)
+    private var syncingUSBPreference = false
+
+    fun didUpdateUSBPreference(enabled: Boolean, formats: Array<String>) {
+        syncingUSBPreference = true
+        if (usbBitPerfectEnabled != enabled) {
+            usbBitPerfectEnabled = enabled
+        }
+        if (usbFormats != formats) {
+            usbFormats = formats
+        }
+        syncingUSBPreference = false
+    }
+
+    internal var smartPlaylistTracks: Array<Track>
+        get() = _smartPlaylistTracks.wrappedValue.sref({ this.smartPlaylistTracks = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _smartPlaylistTracks.wrappedValue = newValue.sref()
+        }
+    internal var _smartPlaylistTracks: skip.model.Published<Array<Track>> = skip.model.Published(arrayOf())
+    internal var smartPlaylistLoading: Boolean
+        get() = _smartPlaylistLoading.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _smartPlaylistLoading.wrappedValue = newValue
+        }
+    internal var _smartPlaylistLoading: skip.model.Published<Boolean> = skip.model.Published(false)
+    private var smartPlaylistRule = ""
+
+    internal fun resumeAlbum(tracks: Array<Track>) {
+        sharedPlayerBridge?.resumeAlbum(tracks)
+    }
+
+    internal fun pinPlaylist(playlist: PlaylistSummary) {
+        sharedPlayerBridge?.pinPlaylist(playlist.id, name = playlist.name)
+    }
+
+    internal fun saveSmartSnapshot(name: String) {
+        sharedPlayerBridge?.saveSmartSnapshot(name, tracks = smartPlaylistTracks)
+    }
+
+    internal fun editPlaylistTracks(tracks: Array<Track>, source: PlaylistSummary, target: PlaylistSummary?, move: Boolean) {
+        sharedPlayerBridge?.editPlaylistTracks(tracks, sourceID = source.id, targetID = target?.id, move = move)
+    }
+
+    internal fun loadSmartPlaylist(rule: String) {
+        smartPlaylistRule = rule
+        smartPlaylistLoading = true
+        smartPlaylistTracks = arrayOf()
+        sharedPlayerBridge?.loadSmartPlaylist(rule)
+    }
+
+    fun didLoadSmartPlaylist(rule: String, tracks: Array<Track>) {
+        if (smartPlaylistRule != rule) {
+            return
+        }
+        smartPlaylistLoading = false
+        smartPlaylistTracks = tracks
+    }
+
+    fun didRestoreEqualizer(gains: Array<Double>) {
+        if (gains.count == eqGains.count && gains != eqGains) {
+            eqPreset = EQPreset.custom
+            UserDefaults.standard.set(EQPreset.custom.rawValue, forKey = "eqPreset")
+            eqGains = gains
+        }
+    }
+
+    fun didRestoreDisplaySettings(searchYouTube: Boolean, lyricsSize: Double) {
+        searchStartsOnYouTube = searchYouTube
+        lyricsFontSize = if (lyricsSize.isFinite) lyricsSize else 15.0
+    }
+
+    internal fun resumeOnSystemOutput() {
+        sharedPlayerBridge?.resumeOnSystemOutput()
+    }
+
+    internal fun exportBackup() {
+        sharedPlayerBridge?.exportBackup()
+    }
+    internal fun importBackup() {
+        sharedPlayerBridge?.importBackup()
+    }
+
     var usbBitPerfectEnabled: Boolean
         get() = _usbBitPerfectEnabled.wrappedValue
         set(newValue) {
@@ -515,7 +816,7 @@ class PlayerModel: ObservableObject {
             objectWillChange.send()
             _usbBitPerfectEnabled.wrappedValue = newValue
             if (!suppresssideeffects) {
-                if (oldValue != usbBitPerfectEnabled) {
+                if (oldValue != usbBitPerfectEnabled && !syncingUSBPreference) {
                     sharedPlayerBridge?.setUsbBitPerfectEnabled(usbBitPerfectEnabled)
                 }
             }
@@ -625,10 +926,13 @@ class PlayerModel: ObservableObject {
 
     internal val aiStatusLabel: String
         get() {
+            if (!aiRestorationEnabled) {
+                return "OFF"
+            }
             when (aiRestorationStatus) {
-                AIRestorationStatus.active -> return "ON"
-                AIRestorationStatus.bypassed -> return "BYPASS"
-                AIRestorationStatus.unavailable -> return "N/A"
+                AIRestorationStatus.active -> return "処理中"
+                AIRestorationStatus.bypassed -> return "待機中"
+                AIRestorationStatus.unavailable -> return "利用できません"
             }
         }
 
@@ -874,7 +1178,16 @@ class PlayerModel: ObservableObject {
     }
 
     internal fun downloadYouTube(video: YouTubeVideo, autoplay: Boolean, playlistID: String? = null) {
-        sharedPlayerBridge?.downloadYouTube(video, autoplay = autoplay, playlistID = playlistID)
+        if (downloadProgress[video.id] != null) {
+            return
+        }
+        val bridge_1 = sharedPlayerBridge
+        if (bridge_1 == null) {
+            return
+        }
+        downloadRequests[video.id] = video
+        didUpdateDownloadProgress(videoID = video.id, value = 0.0, error = null)
+        bridge_1.downloadYouTube(video, autoplay = autoplay, playlistID = playlistID)
     }
 
     internal fun downloadCurrentYouTube() {
@@ -1076,6 +1389,9 @@ class PlayerModel: ObservableObject {
             errors[videoID] = error
         } else {
             errors[videoID] = null
+            if (value == null) {
+                downloadRequests[videoID] = null
+            }
         }
         downloadProgress = updated
         downloadErrors = errors

@@ -9,10 +9,28 @@ struct PlaylistsView: View {
     @State private var newName = ""
     @State private var selected: PlaylistSummary?
     @State private var renameTarget: PlaylistSummary?
+    @State private var smartRule: SmartRule?
+
+    enum SmartRule: String, CaseIterable, Identifiable {
+        case lossless, unheard, favoriteDownloads, recent, today, yesterday
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .lossless: return "端末内のFLAC"
+            case .unheard: return "まだ聴いていない曲"
+            case .favoriteDownloads: return "よく聴くダウンロード"
+            case .recent: return "最近再生した曲"
+            case .today: return "今日聴いた曲"
+            case .yesterday: return "昨日聴いた曲"
+            }
+        }
+    }
 
     var body: some View {
         Group {
-            if let selected {
+            if let rule = smartRule {
+                smartDetails(rule)
+            } else if let selected {
                 PlaylistDetailView(player: player, playlist: selected) {
                     self.selected = nil
                 }
@@ -56,6 +74,23 @@ struct PlaylistsView: View {
                     Button("キャンセル", role: .cancel) { newName = "" }
                 }
 
+                DeckSectionTitle(text: "スマートプレイリスト")
+                ForEach(SmartRule.allCases) { rule in
+                    Button(action: {
+                        smartRule = rule
+                        player.loadSmartPlaylist(rule.rawValue)
+                    }) {
+                        HStack {
+                            Text(rule.title).foregroundColor(.white)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundColor(Theme.accent)
+                        }
+                        .padding(.vertical, 8)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                DeckSectionTitle(text: "マイプレイリスト")
                 if player.playlists.isEmpty {
                     emptyCard
                 } else {
@@ -69,6 +104,41 @@ struct PlaylistsView: View {
             .padding(.bottom, 18)
         }
         .onAppear { player.reloadPlaylists() }
+    }
+
+    private func smartDetails(_ rule: SmartRule) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Button("戻る") { smartRule = nil }.foregroundColor(Theme.accent)
+                    Spacer()
+                    Button("更新") { player.loadSmartPlaylist(rule.rawValue) }.foregroundColor(Theme.accent)
+                }
+                DeckSectionTitle(text: rule.title)
+                if player.smartPlaylistLoading {
+                    ProgressView()
+                } else if player.smartPlaylistTracks.isEmpty {
+                    Text("条件に合う曲がありません").foregroundColor(Theme.secondaryText)
+                } else {
+                    HStack {
+                        NeonPillButton(title: "すべて再生", height: 40) {
+                            player.play(tracks: player.smartPlaylistTracks)
+                        }
+                        NeonPillButton(title: "シャッフル", height: 40) {
+                            player.playShuffled(tracks: player.smartPlaylistTracks)
+                        }
+                    }
+                    Button("この一覧をプレイリストに保存") {
+                        player.saveSmartSnapshot(rule.title)
+                    }
+                    .foregroundColor(Theme.accent)
+                    ForEach(player.smartPlaylistTracks) { track in
+                        TrackRow(track: track, player: player, context: player.smartPlaylistTracks)
+                    }
+                }
+            }
+            .padding(14)
+        }
     }
 
     private var emptyCard: some View {
@@ -122,6 +192,11 @@ struct PlaylistsView: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button {
+                player.pinPlaylist(playlist)
+            } label: {
+                Label("ホーム画面に追加", systemImage: "plus.app")
+            }
+            Button {
                 renameTarget = playlist
             } label: {
                 Label("名前を変更", systemImage: "pencil")
@@ -153,6 +228,18 @@ struct PlaylistDetailView: View {
 
     @State private var tracks: [Track] = []
     @State private var barHidden = false
+    @State private var isSelecting = false
+    @State private var selectedIDs: Set<String> = []
+    @State private var showSelectionActions = false
+    @State private var showTargetPlaylist = false
+    @State private var moveSelection = false
+
+    private func finishSelection(target: PlaylistSummary?, move: Bool) {
+        let selection = tracks.filter { selectedIDs.contains($0.id) }
+        player.editPlaylistTracks(selection, source: playlist, target: target, move: move)
+        selectedIDs.removeAll()
+        isSelecting = false
+    }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -165,6 +252,20 @@ struct PlaylistDetailView: View {
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundColor(Theme.tertiaryText)
                         Spacer()
+                        Button(isSelecting ? "完了" : "複数選択") {
+                            isSelecting.toggle()
+                            selectedIDs.removeAll()
+                        }
+                        .foregroundColor(Theme.accent)
+                    }
+                    if isSelecting {
+                        HStack {
+                            Button("すべて選択") { selectedIDs = Set(tracks.map { $0.id }) }
+                            Spacer()
+                            Button("\(selectedIDs.count) 曲を操作") { showSelectionActions = true }
+                                .disabled(selectedIDs.isEmpty)
+                        }
+                        .foregroundColor(Theme.accent)
                     }
 
                     HStack(spacing: 8) {
@@ -194,20 +295,38 @@ struct PlaylistDetailView: View {
                         .buttonStyle(.plain)
                     }
 
-                    ForEach(tracks) { track in
-                        HStack(spacing: 4) {
-                            TrackRow(track: track, player: player, context: tracks)
-                            Button {
-                                player.remove(track, from: playlist) {
-                                    load()
+                    if isSelecting {
+                        ForEach(Array(tracks.enumerated()), id: \.offset) { _, track in
+                            Button(action: {
+                                if selectedIDs.contains(track.id) { selectedIDs.remove(track.id) }
+                                else { selectedIDs.insert(track.id) }
+                            }) {
+                                HStack {
+                                    Image(systemName: selectedIDs.contains(track.id) ? "checkmark.circle.fill" : "circle")
+                                        .foregroundColor(Theme.accent)
+                                    Text(track.title).foregroundColor(.white)
+                                    Spacer()
                                 }
-                            } label: {
-                                Image(systemName: "minus.circle")
-                                    .font(.system(size: 14, weight: .medium))
-                                    .foregroundColor(Theme.tertiaryText)
-                                    .padding(6)
+                                .padding(.vertical, 8)
                             }
                             .buttonStyle(.plain)
+                        }
+                    } else {
+                        ForEach(tracks) { track in
+                            HStack(spacing: 4) {
+                                TrackRow(track: track, player: player, context: tracks)
+                                Button {
+                                    player.remove(track, from: playlist) {
+                                        load()
+                                    }
+                                } label: {
+                                    Image(systemName: "minus.circle")
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundColor(Theme.tertiaryText)
+                                        .padding(6)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
                 }
@@ -234,6 +353,33 @@ struct PlaylistDetailView: View {
             .offset(y: barHidden ? -56.0 : 0.0)
             .opacity(barHidden ? 0.0 : 1.0)
             .allowsHitTesting(!barHidden)
+        }
+        .confirmationDialog("選択した曲の操作", isPresented: $showSelectionActions) {
+            Button("別のプレイリストにコピー") { moveSelection = false; showTargetPlaylist = true }
+            Button("別のプレイリストに移動") { moveSelection = true; showTargetPlaylist = true }
+            Button("このプレイリストから削除", role: .destructive) {
+                finishSelection(target: nil, move: true)
+            }
+        }
+        .sheet(isPresented: $showTargetPlaylist) {
+            VStack(alignment: .leading, spacing: 12) {
+                DeckSectionTitle(text: moveSelection ? "移動先" : "コピー先")
+                let targets = player.playlists.filter { $0.id != playlist.id }
+                if targets.isEmpty {
+                    Text("ほかのプレイリストがありません").foregroundColor(Theme.secondaryText)
+                }
+                ForEach(targets) { target in
+                    Button(target.name) {
+                        finishSelection(target: target, move: moveSelection)
+                        showTargetPlaylist = false
+                    }
+                    .foregroundColor(.white)
+                }
+                Button("閉じる") { showTargetPlaylist = false }.foregroundColor(Theme.accent)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Theme.background)
         }
         .onAppear {
             load()

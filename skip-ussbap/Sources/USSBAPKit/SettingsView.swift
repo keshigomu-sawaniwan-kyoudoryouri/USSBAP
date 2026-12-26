@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var showDisclosure = false
     @State private var showStreamQuality = false
     @State private var showDownloadManager = false
+    @State private var confirmBackupImport = false
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -22,6 +23,19 @@ struct SettingsView: View {
 
                 NeonRowButton(title: "再生設定", detail: player.outputTitle) {
                     showPlaybackSettings = true
+                }
+
+                MiniSectionLabel(text: "バックアップ")
+                NeonRowButton(title: "バックアップを保存", detail: "設定とプレイリスト") {
+                    player.exportBackup()
+                }
+                NeonRowButton(title: "バックアップを読み込む", detail: "プレイリストを追加") {
+                    confirmBackupImport = true
+                }
+                .confirmationDialog("バックアップを復元しますか？", isPresented: $confirmBackupImport) {
+                    Button("ファイルを選ぶ") { player.importBackup() }
+                } message: {
+                    Text("バックアップ内の設定を適用し、重複しないプレイリストを追加します。")
                 }
 
                 MiniSectionLabel(text: "YOUTUBE")
@@ -298,16 +312,44 @@ struct PlaybackSettingsView: View {
             Toggle("USB DACのビットパーフェクト出力", isOn: $player.usbBitPerfectEnabled)
                 .tint(Theme.accent)
             infoRow("デバイス", player.outputDetail)
+            if !player.usbFormats.isEmpty {
+                DisclosureGroup("DACが対応するビットパーフェクト形式") {
+                    ForEach(player.usbFormats, id: \.self) { format in
+                        Text(format).font(.system(size: 11)).foregroundColor(Theme.secondaryText)
+                    }
+                }
+            }
             infoRow("ACTIVE ROUTE", player.activeRouteText.uppercased())
-            infoRow("出力レート", player.outputRateText)
+            if player.current != nil && player.routeLine.contains("BIT-PERFECT") {
+                Button("この曲を標準出力で続ける") { player.resumeOnSystemOutput() }
+                    .foregroundColor(Theme.accent)
+            }
             if let track = player.current {
-                infoRow("ソース", track.formatLine)
+                infoRow("音源", "\(track.sampleRateText) / \(track.bitDepthText)")
+            }
+            infoRow("出力レート", player.outputRateText)
+            if player.routeLine.contains("FORMAT UNAVAILABLE") {
+                Text("このDACと音源の形式ではビットパーフェクト出力を開始できません。")
+                    .font(.system(size: 10))
+                    .foregroundColor(Theme.secondaryText)
             }
         }
     }
 
     private var playbackCard: some View {
         ShellCard {
+            Toggle("標準出力でギャップレス再生を優先", isOn: $player.gaplessPreferred)
+                .tint(Theme.accent)
+            Text("対応する連続トラックで有効です。USBビットパーフェクト、ALAC・DSDの専用経路は対象外です。")
+                .font(.system(size: 10))
+                .foregroundColor(Theme.secondaryText)
+
+            Toggle("キューの最後に似た曲を再生", isOn: $player.autoplayRelated)
+                .tint(Theme.accent)
+            Text("YouTubeの曲を聴き終えたときに関連曲を追加します。")
+                .font(.system(size: 10))
+                .foregroundColor(Theme.secondaryText)
+
             Toggle(isOn: $player.repeatEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("リピート")

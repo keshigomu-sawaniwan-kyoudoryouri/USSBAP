@@ -15,6 +15,12 @@ struct ForYouView: View {
     var musicPage: SearchView.MusicPage? = nil
 
     @State private var showModeDialog = false
+    @State private var expandedShelf: String?
+    @State private var selectedMix: AccountMix?
+    @State private var pinnedShelves: [String] = (UserDefaults.standard.string(forKey: "homePinnedShelves") ?? "")
+        .split(separator: "\n").map { String($0) }
+    @State private var hiddenShelves: [String] = (UserDefaults.standard.string(forKey: "homeHiddenShelves") ?? "")
+        .split(separator: "\n").map { String($0) }
 
     private let genreChips = [
         "J-Pop", "Pop", "Lofi", "Hip-Hop", "Rock", "Electronic",
@@ -48,7 +54,28 @@ struct ForYouView: View {
         ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if page == .home {
-                    DeckSectionTitle(text: "ホームフィード")
+                    HStack {
+                        DeckSectionTitle(text: "ホームフィード")
+                        Menu {
+                            Button("更新") { player.refreshYouTubeAccount(loadMixes: true) }
+                            if !hiddenShelves.isEmpty {
+                                Button("非表示の区分を表示") {
+                                    hiddenShelves = []
+                                    saveShelfPreferences()
+                                }
+                            }
+                            if !pinnedShelves.isEmpty {
+                                Button("固定をすべて解除") {
+                                    pinnedShelves = []
+                                    saveShelfPreferences()
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                                .foregroundColor(Theme.accent)
+                        }
+                        .accessibilityLabel("ホームフィードの設定")
+                    }
                     Button("FOR YOU", action: onClose)
                         .foregroundColor(Theme.accent)
                 } else if page == .liked {
@@ -93,6 +120,12 @@ struct ForYouView: View {
             .padding(.bottom, 12)
         }
         .id(page)
+        .sheet(isPresented: Binding(
+            get: { expandedShelf != nil || selectedMix != nil },
+            set: { if !$0 { expandedShelf = nil; selectedMix = nil } }
+        )) {
+            homeDetail
+        }
         .onAppear {
             player.refreshYouTubeAccount(loadMixes: true)
             if page == .liked { player.loadLikedMusic() }
@@ -408,7 +441,7 @@ struct ForYouView: View {
                 homeShelves
             } else if !visibleAccountMixes.isEmpty {
                 ForEach(visibleAccountMixes) { mix in
-                    Button(action: { player.playAccountMix(mix) }) {
+                    Button(action: { openHomeItem(mix) }) {
                         HStack(spacing: 9) {
                             accountMixThumbnail(mix)
                             VStack(alignment: .leading, spacing: 2) {
@@ -442,18 +475,52 @@ struct ForYouView: View {
     private var homeShelves: some View {
         let items = visibleAccountMixes
         var seen: Set<String> = []
-        let titles = items.compactMap { $0.shelfTitle }.filter { seen.insert($0).inserted }
+        let titles = items.compactMap { $0.shelfTitle }.filter {
+            !hiddenShelves.contains($0) && seen.insert($0).inserted
+        }
+        let ordered = pinnedShelves.filter { titles.contains($0) } + titles.filter { !pinnedShelves.contains($0) }
         return VStack(alignment: .leading, spacing: 22) {
-            ForEach(titles, id: \.self) { title in
+            if ordered.isEmpty {
+                Button("非表示の区分を表示") {
+                    hiddenShelves = []
+                    saveShelfPreferences()
+                }
+                .foregroundColor(Theme.accent)
+            }
+            ForEach(ordered, id: \.self) { title in
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(title)
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundColor(.white)
-                        .accessibilityAddTraits(.isHeader)
+                    HStack {
+                        Text(title)
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundColor(.white)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 8)
+                        Button("すべて見る") { expandedShelf = title }
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(Theme.accent)
+                        Menu {
+                            Button(pinnedShelves.contains(title) ? "固定を解除" : "上に固定") {
+                                if pinnedShelves.contains(title) {
+                                    pinnedShelves.removeAll { $0 == title }
+                                } else {
+                                    pinnedShelves.insert(title, at: 0)
+                                }
+                                saveShelfPreferences()
+                            }
+                            Button("非表示") {
+                                hiddenShelves.append(title)
+                                saveShelfPreferences()
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis").frame(width: 36, height: 44)
+                                .foregroundColor(Theme.accent)
+                        }
+                        .accessibilityLabel("区分の設定")
+                    }
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(alignment: .top, spacing: 10) {
                             ForEach(items.filter { $0.shelfTitle == title }) { item in
-                                Button(action: { player.playAccountMix(item) }) {
+                                Button(action: { openHomeItem(item) }) {
                                     VStack(alignment: .leading, spacing: 6) {
                                         accountMixThumbnail(item, size: 112)
                                         Text(item.title)
@@ -479,6 +546,81 @@ struct ForYouView: View {
                 }
             }
         }
+    }
+
+    private func saveShelfPreferences() {
+        UserDefaults.standard.set(pinnedShelves.joined(separator: "\n"), forKey: "homePinnedShelves")
+        UserDefaults.standard.set(hiddenShelves.joined(separator: "\n"), forKey: "homeHiddenShelves")
+    }
+
+    private func openHomeItem(_ item: AccountMix) {
+        if item.id.hasPrefix("video:") || item.id.hasPrefix("RDAMV") {
+            player.playAccountMix(item)
+        } else {
+            selectedMix = item
+            player.loadAccountMixPreview(item)
+        }
+    }
+
+    private var homeDetail: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                if let shelf = expandedShelf, selectedMix != nil {
+                    Button(shelf) { selectedMix = nil }.foregroundColor(Theme.accent)
+                }
+                Spacer()
+                Button("閉じる") {
+                    selectedMix = nil
+                    expandedShelf = nil
+                }
+                .foregroundColor(Theme.accent)
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if let item = selectedMix {
+                        DeckSectionTitle(text: item.title)
+                        if player.accountPreviewLoading {
+                            ProgressView()
+                        } else if let error = player.accountPreviewError {
+                            Text(error).foregroundColor(Theme.alert)
+                            Button("再読み込み") { player.loadAccountMixPreview(item) }
+                        } else {
+                            Button("すべて再生") { player.playAccountPreview(startingAt: 0) }
+                                .foregroundColor(Theme.accent)
+                            ForEach(Array(player.accountPreview.enumerated()), id: \.offset) { index, video in
+                                Button(action: { player.playAccountPreview(startingAt: index) }) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(video.title).foregroundColor(.white)
+                                        Text(video.channel).foregroundColor(Theme.secondaryText)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 7)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    } else if let shelf = expandedShelf {
+                        DeckSectionTitle(text: shelf)
+                        ForEach(visibleAccountMixes.filter { $0.shelfTitle == shelf }) { mix in
+                            Button(action: { openHomeItem(mix) }) {
+                                HStack {
+                                    accountMixThumbnail(mix)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(mix.title).foregroundColor(.white)
+                                        Text(mix.subtitle).foregroundColor(Theme.secondaryText)
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.vertical, 4)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(Theme.background.ignoresSafeArea())
     }
 
     private func accountMixThumbnail(_ mix: AccountMix, size: CGFloat = 42) -> some View {

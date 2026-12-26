@@ -70,6 +70,8 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
 
         /** Set by MainActivity to open the SAF folder picker for 音乐を追加. */
         @Volatile var folderPickerHandler: (() -> Unit)? = null
+        var exportBackupHandler: (() -> Unit)? = null
+        var importBackupHandler: (() -> Unit)? = null
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -195,6 +197,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                 c.addListener(playerListener)
                 startTicker()
                 pushOutputInfo()
+                pushUSBPreference()
                 pushPlayerState(force = true)
                 onConnected()
             } catch (t: Throwable) {
@@ -231,7 +234,10 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             pushPlayerState(force = true)
             mainHandler.post { pushOutputInfo() }
         }
-        override fun onPlaybackStateChanged(playbackState: Int) { pushPlayerState() }
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            pushPlayerState()
+            if (playbackState == Player.STATE_ENDED) enqueueRelatedAtEnd()
+        }
         override fun onEvents(player: Player, events: Player.Events) { pushPlayerState() }
     }
 
@@ -410,6 +416,38 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     // Library
     // ------------------------------------------------------------------
 
+    override fun loadSmartPlaylist(rule: String) {
+        bgExecutor.execute {
+            val local = runCatching { db.loadAll() }.getOrDefault(emptyList())
+            val downloads = SecureDownloadManager.list(context).map { downloadedMusicItem(it) }
+            val prefs = context.getSharedPreferences("play_counts", Context.MODE_PRIVATE)
+            fun key(item: MusicItem): String {
+                val uri = item.contentUri
+                return if (uri.scheme == "secure-download") "slm://${uri.host ?: uri.lastPathSegment}" else uri.toString()
+            }
+            fun count(item: MusicItem) = prefs.getInt("count:${key(item)}", 0)
+            val selected = when (rule) {
+                "lossless" -> local.filter { it.format.equals("flac", true) }
+                "unheard" -> (local + downloads).filter { count(it) == 0 }
+                "favoriteDownloads" -> downloads.filter { count(it) > 0 }.sortedByDescending(::count)
+                "recent", "today", "yesterday" -> {
+                    val today = java.time.LocalDate.now()
+                    val date = if (rule == "yesterday") today.minusDays(1) else today
+                    val zone = java.time.ZoneId.systemDefault()
+                    val from = date.atStartOfDay(zone).toInstant().toEpochMilli()
+                    val until = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                    (local + downloads).filter {
+                        val last = prefs.getLong("last:${key(it)}", 0)
+                        if (rule == "recent") last > 0 else last in from until until
+                    }.sortedByDescending { prefs.getLong("last:${key(it)}", 0) }
+                }
+                else -> emptyList()
+            }
+            val tracks = selected.distinctBy { it.contentUri }.map(::register)
+            mainHandler.post { PlayerModel.shared.didLoadSmartPlaylist(rule, skip.lib.Array(tracks)) }
+        }
+    }
+
     override fun reloadLibrary() {
         bgExecutor.execute {
             val local = try { db.loadAll() } catch (t: Throwable) { AppLogger.w("BRIDGE", "library load failed", t); emptyList() }
@@ -445,15 +483,108 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
 
     override fun reloadPlaylists() {
         bgExecutor.execute {
-            playlists.clear()
-            playlists.addAll(PlaylistStore.load(context))
-            val summaries = playlists.map { pl ->
-                PlaylistSummary(
-                    id = pl.id.toString(), name = pl.name, trackCount = pl.songs.size,
-                    updatedAt = 0.0, sourceID = pl.sourceID.takeIf { it.isNotBlank() }
-                )
+            synchronized(playlists) {
+                playlists.clear()
+                playlists.addAll(PlaylistStore.load(context))
             }
-            mainHandler.post { PlayerModel.shared.didLoadPlaylists(summaries.let { skip.lib.Array(it) }) }
+            mainHandler.post { pushPlaylists() }
+        }
+    }
+
+    fun restoreBackup(uri: Uri): Int = synchronized(playlists) {
+        val count = AppBackup.readAndMerge(context, uri)
+        playlists.clear()
+        playlists.addAll(PlaylistStore.load(context))
+        count
+    }
+
+    override fun resumeAlbum(tracks: skip.lib.Array<Track>) {
+        val c = controller ?: return
+        val items = tracks.mapNotNull(::itemFor)
+        val album = items.firstOrNull()?.album?.takeIf { it.isNotBlank() } ?: return
+        val prefs = context.getSharedPreferences("album_resume", Context.MODE_PRIVATE)
+        val uri = prefs.getString("uri:$album", null)
+        val index = items.indexOfFirst { it.contentUri.toString() == uri }
+        if (index < 0) {
+            toast("このアルバムの途中位置はまだありません")
+            return
+        }
+        val position = prefs.getLong("position:$album", 0L)
+        currentContextSongs = items
+        c.setMediaItems(items.map(::buildMediaItem), index, position)
+        c.prepare()
+        c.shuffleModeEnabled = false
+        c.play()
+    }
+
+    override fun pinPlaylist(id: String, name: String) {
+        val shortcuts = context.getSystemService(android.content.pm.ShortcutManager::class.java)
+        if (shortcuts?.isRequestPinShortcutSupported != true) {
+            toast("このホームアプリはショートカットの追加に対応していません")
+            return
+        }
+        val prefs = context.getSharedPreferences("playlist_shortcuts", Context.MODE_PRIVATE)
+        val token = prefs.getString(id, null) ?: java.util.UUID.randomUUID().toString().also {
+            prefs.edit().putString(id, it).apply()
+        }
+        val intent = Intent(context, MainActivity::class.java)
+            .setAction(MainActivity.ACTION_PLAY_PLAYLIST)
+            .putExtra(MainActivity.EXTRA_PLAYLIST_ID, id)
+            .putExtra(MainActivity.EXTRA_SHORTCUT_TOKEN, token)
+        val label = name.ifBlank { "プレイリスト" }
+        val shortcut = android.content.pm.ShortcutInfo.Builder(context, "playlist-$id")
+            .setShortLabel(label.take(24)).setLongLabel(label.take(80)).setIntent(intent).build()
+        runCatching { shortcuts.requestPinShortcut(shortcut, null) }.onFailure {
+            toast("ホーム画面に追加できませんでした")
+        }
+    }
+
+    fun playPinnedPlaylist(id: String) {
+        bgExecutor.execute {
+            val items = PlaylistStore.load(context).firstOrNull { it.id.toString() == id }?.songs.orEmpty()
+            val tracks = items.map(::register)
+            mainHandler.post {
+                if (tracks.isEmpty()) toast("プレイリストが空か、削除されています")
+                else play(skip.lib.Array(tracks), 0)
+            }
+        }
+    }
+
+    override fun saveSmartSnapshot(name: String, tracks: skip.lib.Array<Track>) {
+        bgExecutor.execute {
+            val songs = tracks.mapNotNull(::itemFor).distinctBy { it.contentUri }
+            if (songs.isEmpty()) return@execute
+            synchronized(playlists) {
+                var id = System.currentTimeMillis()
+                while (playlists.any { it.id == id }) id++
+                playlists.add(Playlist(id, name, songs.toMutableList()))
+                savePlaylists()
+            }
+            mainHandler.post { pushPlaylists(); toast("「$name」を保存しました") }
+        }
+    }
+
+    override fun editPlaylistTracks(tracks: skip.lib.Array<Track>, sourceID: String, targetID: String?, move: Boolean) {
+        bgExecutor.execute {
+            val uris = tracks.mapNotNull { itemFor(it)?.contentUri }.toSet()
+            val changed = synchronized(playlists) {
+                val source = playlists.firstOrNull { it.id.toString() == sourceID } ?: return@synchronized false
+                val target = targetID?.let { id -> playlists.firstOrNull { it.id.toString() == id } }
+                if (targetID != null && (target == null || target == source)) return@synchronized false
+                val selected = source.songs.filter { it.contentUri in uris }.distinctBy { it.contentUri }
+                if (selected.isEmpty()) return@synchronized false
+                if (target != null) {
+                    val existing = target.songs.map { it.contentUri }.toSet()
+                    target.songs.addAll(selected.filter { it.contentUri !in existing })
+                }
+                if (move) source.songs.removeAll { it.contentUri in uris }
+                savePlaylists()
+                true
+            }
+            mainHandler.post {
+                pushPlaylists()
+                toast(if (changed) "プレイリストを更新しました" else "選択した曲を変更できませんでした")
+            }
         }
     }
 
@@ -640,6 +771,121 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         }
     }
 
+    private var autoplayJob: Job? = null
+    private var autoplayAttemptedQueue: List<MediaItem>? = null
+
+    override fun setAutoplayRelated(enabled: Boolean) {
+        context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("autoplay_related", enabled).apply()
+        autoplayAttemptedQueue = null
+        if (!enabled) autoplayJob?.cancel()
+    }
+
+    private fun enqueueRelatedAtEnd() {
+        val c = controller ?: return
+        val prefs = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("autoplay_related", false) || !c.playWhenReady ||
+            c.repeatMode != Player.REPEAT_MODE_OFF || autoplayJob?.isActive == true
+        ) return
+        val seedId = c.currentMediaItem?.localConfiguration?.uri
+            ?.takeIf { it.scheme == "ytstream" }?.lastPathSegment ?: return
+        val original = (0 until c.mediaItemCount).map(c::getMediaItemAt)
+        if (original == autoplayAttemptedQueue) return
+        autoplayAttemptedQueue = original
+        val seen = original.mapNotNull {
+            it.localConfiguration?.uri?.takeIf { uri -> uri.scheme == "ytstream" }?.lastPathSegment
+        }.toMutableSet()
+        autoplayJob = accountScope.launch {
+            val related = YouTube.next(com.jin.bitperfect.innertube.models.WatchEndpoint(
+                videoId = seedId, playlistId = "RDAMVM$seedId",
+            )).getOrNull()?.items.orEmpty().filterIsInstance<SongItem>()
+                .filter { seen.add(it.id) }.mapNotNull(::accountSongToMusicItem).take(12)
+            withContext(Dispatchers.Main) {
+                if (related.isEmpty() || c !== controller || c.playbackState != Player.STATE_ENDED ||
+                    !c.playWhenReady || c.repeatMode != Player.REPEAT_MODE_OFF ||
+                    !prefs.getBoolean("autoplay_related", false) || original != (0 until c.mediaItemCount).map(c::getMediaItemAt)
+                ) return@withContext
+                related.forEach { register(it) }
+                c.addMediaItems(related.map(::buildQueuedStreamMediaItem))
+                c.seekTo(original.size, 0)
+                c.prepare()
+                c.play()
+                toast("関連曲を${related.size}曲追加しました")
+            }
+        }
+    }
+
+    private data class QueueRemoval(val index: Int, val item: MediaItem, val remaining: List<MediaItem>)
+    private var queueRemoval: QueueRemoval? = null
+    override fun setSleepTimer(minutes: Int) {
+        PlaybackSleepTimer.set(minutes)
+        pushPlayerState()
+    }
+
+    override fun jumpToQueueItem(index: Int) {
+        val c = controller ?: return
+        if (index !in 0 until c.mediaItemCount || index == c.currentMediaItemIndex) return
+        c.seekTo(index, 0)
+        if (c.playbackState == Player.STATE_IDLE) c.prepare()
+        c.play()
+    }
+
+    override fun moveQueueItem(index: Int, destination: Int) {
+        val c = controller ?: return
+        val upcoming = (c.currentMediaItemIndex + 1) until c.mediaItemCount
+        if (index in upcoming && destination in upcoming && index != destination) {
+            c.moveMediaItem(index, destination)
+        }
+    }
+
+    override fun removeQueueItem(index: Int) {
+        val c = controller ?: return
+        if (index !in (c.currentMediaItemIndex + 1) until c.mediaItemCount) return
+        val items = (0 until c.mediaItemCount).map(c::getMediaItemAt)
+        queueRemoval = QueueRemoval(index, items[index], items.filterIndexed { i, _ -> i != index })
+        c.removeMediaItem(index)
+    }
+
+    override fun undoQueueRemoval() {
+        val c = controller ?: return
+        val undo = queueRemoval ?: return
+        queueRemoval = null
+        if (undo.remaining == (0 until c.mediaItemCount).map(c::getMediaItemAt)) {
+            c.addMediaItem(undo.index, undo.item)
+        }
+        pushPlayerState()
+    }
+
+    override fun queueYouTube(video: YouTubeVideo, next: Boolean) {
+        val c = controller ?: return
+        val item = queuedYouTubeItem(video) ?: return
+        register(item)
+        val position = if (next && c.mediaItemCount > 0) c.currentMediaItemIndex + 1 else c.mediaItemCount
+        c.addMediaItem(position, buildQueuedStreamMediaItem(item))
+        toast(if (next) "次に再生: ${video.title}" else "キューに追加: ${video.title}")
+    }
+
+    private fun queuedYouTubeItem(video: YouTubeVideo): MusicItem? {
+        if (!video.id.matches(Regex("[A-Za-z0-9_-]{11}"))) return null
+        val item = MusicItem(
+            id = video.id.hashCode().toLong(),
+            title = video.title,
+            artist = video.channel,
+            album = "YouTube",
+            trackNumber = 0,
+            duration = video.duration * 1000L,
+            contentUri = "https://www.youtube.com/watch?v=${video.id}".toUri(),
+            albumArtUri = video.thumbnailURL?.toUri(),
+            format = "YT_STREAM",
+        )
+        return item
+    }
+
+    override fun saveYouTubeToPlaylist(video: YouTubeVideo, playlist: PlaylistSummary) {
+        val item = queuedYouTubeItem(video) ?: return
+        add(register(item), playlist.id)
+    }
+
     override fun enqueue(track: Track) {
         val c = controller ?: return
         val item = itemFor(track) ?: return
@@ -711,6 +957,44 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     // ------------------------------------------------------------------
     // YouTube
     // ------------------------------------------------------------------
+
+    private var catalogJob: Job? = null
+
+    override fun searchCatalog(query: String, kind: String) {
+        catalogJob?.cancel()
+        val filters = when (kind) {
+            "song" -> listOf(YouTube.SearchFilter.FILTER_SONG)
+            "album" -> listOf(YouTube.SearchFilter.FILTER_ALBUM)
+            "playlist" -> listOf(YouTube.SearchFilter.FILTER_FEATURED_PLAYLIST, YouTube.SearchFilter.FILTER_COMMUNITY_PLAYLIST)
+            "all" -> emptyList()
+            else -> return
+        }
+        catalogJob = accountScope.launch {
+            val responses = if (kind == "all") {
+                listOf(YouTube.searchSummary(query).map { it.summaries.flatMap { shelf -> shelf.items } })
+            } else {
+                filters.map { YouTube.search(query, it).map { result -> result.items } }
+            }
+            val results = responses.flatMap { it.getOrNull().orEmpty() }.mapNotNull { item ->
+                val (id, subtitle) = when (item) {
+                    is SongItem -> "video:${item.id}" to item.artists.joinToString(", ") { it.name }
+                    is com.jin.bitperfect.innertube.models.AlbumItem ->
+                        item.playlistId to item.artists.orEmpty().joinToString(", ") { it.name }
+                    is com.jin.bitperfect.innertube.models.PlaylistItem ->
+                        (item.playEndpoint?.playlistId ?: item.id).removePrefix("VL") to item.author?.name.orEmpty()
+                    else -> return@mapNotNull null
+                }
+                if (id.isBlank()) return@mapNotNull null
+                AccountMix(id, item.title, subtitle, item.thumbnail.takeIf { it.isNotBlank() }, false, null)
+            }.distinctBy { it.id }
+            withContext(Dispatchers.Main) {
+                PlayerModel.shared.didSearchCatalog(
+                    query, kind, skip.lib.Array(results),
+                    if (responses.all { it.isFailure }) "検索に失敗しました。もう一度お試しください。" else null,
+                )
+            }
+        }
+    }
 
     override fun searchYouTube(query: String) {
         searchYouTubeInternal(query, mode = "normal")
@@ -1058,30 +1342,71 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
 
     override fun playAccountMix(mix: AccountMix) {
         playAccountContent(emptyMessage = "「${mix.title}」の曲を取得できませんでした") {
-            if (mix.id.startsWith("video:")) {
-                val videoId = mix.id.removePrefix("video:")
-                return@playAccountContent YouTube.queue(videoIds = listOf(videoId), authenticated = true)
-                    .getOrThrow()
-            }
+            resolveAccountMix(mix)
+        }
+    }
 
-            val seedId = if (mix.id.startsWith("RDAMVM")) mix.id.removePrefix("RDAMVM") else mix.id.removePrefix("RDAMV")
-            if (mix.id.startsWith("RDAMV") && seedId.length == 11) {
-                val radio = YouTube.next(com.jin.bitperfect.innertube.models.WatchEndpoint(
-                    videoId = seedId, playlistId = mix.id,
-                )).getOrNull()?.items?.filterIsInstance<SongItem>().orEmpty()
-                val seed = radio.firstOrNull { it.id == seedId }
-                    ?: YouTube.queue(videoIds = listOf(seedId), authenticated = true)
-                        .getOrThrow().firstOrNull { it.id == seedId }
-                    ?: error("選んだ曲を取得できませんでした")
-                return@playAccountContent (listOf(seed) + radio).distinctBy { it.id }
+    private suspend fun resolveAccountMix(mix: AccountMix, authenticated: Boolean = true): List<SongItem> {
+        if (mix.id.startsWith("video:")) {
+            val videoId = mix.id.removePrefix("video:")
+            return YouTube.queue(videoIds = listOf(videoId), authenticated = authenticated)
+                .getOrThrow()
+        }
+
+        val seedId = if (mix.id.startsWith("RDAMVM")) mix.id.removePrefix("RDAMVM") else mix.id.removePrefix("RDAMV")
+        if (mix.id.startsWith("RDAMV") && seedId.length == 11) {
+            val radio = YouTube.next(com.jin.bitperfect.innertube.models.WatchEndpoint(
+                videoId = seedId, playlistId = mix.id,
+            )).getOrNull()?.items?.filterIsInstance<SongItem>().orEmpty()
+            val seed = radio.firstOrNull { it.id == seedId }
+                ?: YouTube.queue(videoIds = listOf(seedId), authenticated = authenticated)
+                    .getOrThrow().firstOrNull { it.id == seedId }
+                ?: error("選んだ曲を取得できませんでした")
+            return (listOf(seed) + radio).distinctBy { it.id }
+        }
+        val queued = YouTube.queue(playlistId = mix.id, authenticated = authenticated).getOrNull().orEmpty()
+        return if (queued.isNotEmpty()) {
+            queued
+        } else {
+            val playlistSongs = YouTube.playlist(mix.id).getOrNull()?.songs.orEmpty()
+            if (playlistSongs.isNotEmpty()) playlistSongs else YouTube.albumSongs(mix.id).getOrThrow()
+        }
+    }
+
+    private var previewJob: Job? = null
+    private var previewTracks: List<Track> = emptyList()
+
+    override fun loadAccountMixPreview(mix: AccountMix, requireLogin: Boolean) {
+        previewJob?.cancel()
+        previewTracks = emptyList()
+        previewJob = accountScope.launch {
+            val result = runCatching {
+                check(!requireLogin || YtStreamHelper.hasAccountSession()) { "YouTubeにログインしてください" }
+                resolveAccountMix(mix, authenticated = requireLogin).distinctBy { it.id }.mapNotNull(::accountSongToMusicItem)
             }
-            val queued = YouTube.queue(playlistId = mix.id, authenticated = true).getOrNull().orEmpty()
-            if (queued.isNotEmpty()) {
-                queued
-            } else {
-                val playlistSongs = YouTube.playlist(mix.id).getOrNull()?.songs.orEmpty()
-                if (playlistSongs.isNotEmpty()) playlistSongs else YouTube.albumSongs(mix.id).getOrThrow()
+            withContext(Dispatchers.Main) {
+                val items = result.getOrNull().orEmpty()
+                previewTracks = items.map(::register)
+                PlayerModel.shared.didLoadAccountMixPreview(
+                    id = mix.id,
+                    videos = skip.lib.Array(items.map {
+                        YouTubeVideo(
+                            id = it.contentUri.getQueryParameter("v").orEmpty(),
+                            title = it.title,
+                            channel = it.artist,
+                            duration = (it.duration / 1000).toInt(),
+                            thumbnailURL = it.albumArtUri?.toString(),
+                        )
+                    }),
+                    error = if (items.isEmpty()) result.exceptionOrNull()?.message ?: "曲が見つかりませんでした" else null,
+                )
             }
+        }
+    }
+
+    override fun playAccountPreview(index: Int) {
+        if (index in previewTracks.indices) {
+            play(skip.lib.Array(previewTracks), index)
         }
     }
 
@@ -1679,9 +2004,18 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     // ------------------------------------------------------------------
 
     override fun setUsbBitPerfectEnabled(enabled: Boolean) {
-        context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
-            .edit().putBoolean("usb_bit_perfect", enabled).apply()
+        UsbOutputPreferences.setEnabled(context, UsbOutputPreferences.connectedDevice(context), enabled)
     }
+
+    override fun setGaplessPreferred(enabled: Boolean) {
+        context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("gapless_preferred", enabled).apply()
+    }
+
+    override fun resumeOnSystemOutput() { UsbOutputPreferences.resumeOnSystemOutput?.invoke() }
+
+    override fun exportBackup() { exportBackupHandler?.invoke() }
+    override fun importBackup() { importBackupHandler?.invoke() }
 
     override fun setAIEnabled(enabled: Boolean) {
         DauControl.userEnabled.set(enabled)
@@ -1747,9 +2081,13 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         val item = c.currentMediaItem
         val track: Track? = item?.let { trackForMediaItem(it) }
         val duration = if (c.duration > 0) c.duration / 1000.0 else track?.duration ?: 0.0
-        val queue = (0 until c.mediaItemCount).mapNotNull { i ->
-            trackForMediaItem(c.getMediaItemAt(i))
+        val mediaItems = (0 until c.mediaItemCount).map(c::getMediaItemAt)
+        val queue = mediaItems.mapIndexedNotNull { index, mediaItem ->
+            trackForMediaItem(mediaItem)?.let { index to it }
         }
+        if (queueRemoval?.remaining != mediaItems) queueRemoval = null
+        val currentIndex = if (mediaItems.isEmpty()) -1 else c.currentMediaItemIndex
+        val sleepLabel = PlaybackSleepTimer.label()
         mainHandler.post {
             PlayerModel.shared.didUpdatePlayback(
                 current = track,
@@ -1758,7 +2096,13 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                 duration = duration,
                 isBuffering = c.playbackState == Player.STATE_BUFFERING
             )
-            PlayerModel.shared.didUpdateQueue(queue.let { skip.lib.Array(it) })
+            PlayerModel.shared.didUpdateQueue(skip.lib.Array(queue.map { it.second }))
+            PlayerModel.shared.didUpdateQueueControls(
+                indices = skip.lib.Array(queue.map { it.first }),
+                currentIndex = currentIndex,
+                canUndo = queueRemoval != null,
+                sleepTimer = sleepLabel,
+            )
             pushDauStatus(c.isPlaying)
             pushOutputInfo()
         }
@@ -1857,9 +2201,28 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         PlayerModel.shared.didUpdateOutput(title = title, detail = detail, line = line, rate = rate, usesPlayerItem = false)
     }
 
+    private fun pushUSBPreference() {
+        val device = UsbOutputPreferences.connectedDevice(context)
+        val am = context.getSystemService(AudioManager::class.java)
+        val formats = if (device != null) runCatching {
+            am?.getSupportedMixerAttributes(device).orEmpty()
+                .filter { it.mixerBehavior == android.media.AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }
+                .map {
+                    val bits = when (it.format.encoding) {
+                        android.media.AudioFormat.ENCODING_PCM_16BIT -> "16 bit"
+                        android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> "24 bit"
+                        android.media.AudioFormat.ENCODING_PCM_32BIT -> "32 bit"
+                        else -> "PCM"
+                    }
+                    "${it.format.sampleRate / 1000.0} kHz / $bits / ${it.format.channelCount} ch"
+                }.distinct()
+        }.getOrDefault(emptyList()) else emptyList()
+        PlayerModel.shared.didUpdateUSBPreference(UsbOutputPreferences.isEnabled(context, device), skip.lib.Array(formats))
+    }
+
     /** Call from USB attach/detach receivers to keep the SIGNAL DECK fresh. */
     fun onUsbStateChanged() {
-        mainHandler.post { pushOutputInfo() }
+        mainHandler.post { pushOutputInfo(); pushUSBPreference() }
     }
 
     /** Push the stored DSP / DAU state into the model once at startup. */
@@ -1876,13 +2239,22 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             else -> StreamQuality.low
         }
         mainHandler.post {
+            val display = context.getSharedPreferences("defaults", Context.MODE_PRIVATE)
+            PlayerModel.shared.didRestoreDisplaySettings(
+                searchYouTube = display.getBoolean("searchStartsOnYouTube", false),
+                lyricsSize = Double.fromBits(display.getLong("lyricsFontSize", 15.0.toRawBits())).coerceIn(13.0, 54.0),
+            )
             PlayerModel.shared.aiStrength = strength
             PlayerModel.shared.aiRestorationEnabled = dauEnabled
+            PlayerModel.shared.didRestoreEqualizer(skip.lib.Array(StreamingDspRuntime.state.gains.map { it.toDouble() }))
             PlayerModel.shared.eqEnabled = eqEnabled
             PlayerModel.shared.streamQuality = quality
             PlayerModel.shared.eqApplied = eqEnabled
-            PlayerModel.shared.usbBitPerfectEnabled = context
-                .getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE).getBoolean("usb_bit_perfect", false)
+            PlayerModel.shared.autoplayRelated = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
+                .getBoolean("autoplay_related", false)
+            pushUSBPreference()
+            PlayerModel.shared.gaplessPreferred = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
+                .getBoolean("gapless_preferred", false)
             pushDauStatus(controller?.isPlaying == true)
             PlayerModel.shared.didLoadRecommendationUseAccount(
                 context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)

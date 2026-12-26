@@ -14,6 +14,7 @@ struct DownloadManageView: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 12) {
                 header
+                transferStatus
 
                 HStack(spacing: 8) {
                     Button {
@@ -37,7 +38,9 @@ struct DownloadManageView: View {
 
                     Spacer()
 
-                    Text("\(player.downloadList.count) 曲")
+                    let totalBytes = player.downloadList.reduce(0.0) { $0 + $1.bytes }
+                    let megabytes = totalBytes / 1048576.0
+                    Text("\(player.downloadList.count) 曲 · " + String(format: "%.1f MB", megabytes))
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(Theme.tertiaryText)
                 }
@@ -75,6 +78,41 @@ struct DownloadManageView: View {
             Button("キャンセル", role: .cancel) {}
         } message: {
             Text("削除した音源は元に戻せません。ライブラリからもなくなります。")
+        }
+    }
+
+    private var transferStatus: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !player.downloadProgress.isEmpty {
+                DeckSectionTitle(text: "ダウンロード中")
+                ForEach(player.downloadProgress.keys.sorted(), id: \.self) { id in
+                    let progress: Double = player.downloadProgress[id] ?? 0.0
+                    Text(player.downloadTitle(id)).foregroundColor(.white).lineLimit(1)
+                    if progress > 0.0 {
+                        ProgressView(value: progress).tint(Theme.accent)
+                    } else {
+                        ProgressView().tint(Theme.accent)
+                    }
+                }
+            }
+            if !player.downloadErrors.isEmpty {
+                DeckSectionTitle(text: "ダウンロードできなかった曲")
+                ForEach(player.downloadErrors.keys.sorted(), id: \.self) { id in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(player.downloadTitle(id)).foregroundColor(.white).lineLimit(1)
+                            Text(player.downloadErrors[id] ?? "")
+                                .font(.system(size: 11))
+                                .foregroundColor(Theme.alert)
+                        }
+                        Spacer()
+                        if player.canRetryDownload(id) {
+                            Button("再試行") { player.retryDownload(id) }
+                                .foregroundColor(Theme.accent)
+                        }
+                    }
+                }
+            }
         }
     }
 
