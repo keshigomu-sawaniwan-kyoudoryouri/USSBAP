@@ -108,6 +108,9 @@ open class PlayerBridge {
     open func loadAccountMixes() {
     }
 
+    open func loadLikedMusic() {
+    }
+
     open func playLikedMusic() {
     }
 

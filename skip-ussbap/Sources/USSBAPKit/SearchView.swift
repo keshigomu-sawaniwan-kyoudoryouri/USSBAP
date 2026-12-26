@@ -4,14 +4,24 @@ struct SearchView: View {
     @ObservedObject var player: PlayerModel
     @Binding var mode: SearchMode
 
-    @State private var query = ""
+    @State private var localQuery = ""
+    @State private var youtubeQuery = ""
     @State private var savedIDs: Set<String> = []
     @State private var ytMode: YouTubeSearchMode = .normal
     @State private var showForYou = false
-    @State private var showDestinationDialog = false
+    @State private var showYouTubeSearch = false
+    @State private var showMusicMenu = false
+    @State private var musicPage: MusicPage = .home
+    @FocusState private var searchFocused: Bool
+
+    enum MusicPage {
+        case home
+        case liked
+        case playlists
+    }
 
     enum SearchMode: String, CaseIterable, Identifiable {
-        case local = "ローカル"
+        case local = "ライブラリ"
         case youtube = "YouTube"
 
         var id: String { rawValue }
@@ -34,7 +44,7 @@ struct SearchView: View {
     }
 
     private var trimmed: String {
-        query.trimmingCharacters(in: .whitespacesAndNewlines)
+        (mode == .local ? localQuery : youtubeQuery).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var results: [Track] {
@@ -53,57 +63,95 @@ struct SearchView: View {
     }
 
     private var searchContent: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
-                DeckSectionTitle(text: "SEARCH")
-                Text(mode == .local
-                     ? "ローカル音源から曲名・アーティスト名で検索"
-                     : "YouTube を検索し、そのままストリーミング再生できます。保存は各曲のダウンロードから")
-                    .font(.system(size: 11))
-                    .foregroundColor(Theme.secondaryText)
-
-                // Single destination switcher: FOR YOU / ローカル / YouTube.
-                Button(action: { showDestinationDialog = true }) {
-                    ZStack {
-                        Capsule().fill(Theme.cardElevated)
-                        HStack(spacing: 6) {
-                            Text("検索先: \(showForYou ? "FOR YOU" : mode.rawValue)")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(.white)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(.white)
-                        }
-                    }
-                    .frame(height: 38)
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.plain)
-                .confirmationDialog("検索先を選択", isPresented: $showDestinationDialog) {
-                    Button("FOR YOU") { showForYou = true }
-                    Button("ローカル") { mode = .local; showForYou = false }
-                    Button("YouTube") { mode = .youtube; showForYou = false }
-                    Button("キャンセル", role: .cancel) {}
-                }
-
-                if mode == .youtube {
-                    ytModePicker
-                }
-                searchField
-
-                if mode == .local {
-                    localSection
-                } else {
-                    youtubeSection
+        VStack(spacing: 0) {
+            Picker("検索の種類", selection: $mode) {
+                ForEach(SearchMode.allCases) { item in
+                    Text(item.rawValue).tag(item)
                 }
             }
+            .pickerStyle(.segmented)
             .padding(.horizontal, 14)
-            .padding(.top, 4)
-            .padding(.bottom, 18)
+            .padding(.vertical, 8)
+
+            if mode == .youtube {
+                youtubeToolbar
+                if showYouTubeSearch {
+                    VStack(spacing: 8) {
+                        ytModePicker
+                        searchField
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 8)
+                }
+            }
+
+            if mode == .youtube && !showYouTubeSearch {
+                ForYouView(player: player, onClose: { showForYou = true }, musicPage: musicPage)
+            } else {
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if mode == .local {
+                            searchField
+                            Button("FOR YOU") { showForYou = true }
+                                .foregroundColor(Theme.accent)
+                            localSection
+                        } else {
+                            youtubeSection
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 4)
+                    .padding(.bottom, 18)
+                }
+                .id(mode.rawValue)
+            }
         }
     }
 
-    // MARK: Mode
+    private var youtubeToolbar: some View {
+        HStack(spacing: 12) {
+            Button(action: { showMusicMenu = true }) {
+                toolbarIcon("line.3.horizontal")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("YouTube Musicメニュー")
+            .confirmationDialog("YouTube Music", isPresented: $showMusicMenu) {
+                Button("ホームフィード") { openMusicPage(.home) }
+                Button("高く評価した音楽") { openMusicPage(.liked) }
+                Button("プレイリスト") { openMusicPage(.playlists) }
+                Button("YouTubeアカウント") { player.requestYouTubeLogin() }
+            }
+
+            Text(showYouTubeSearch ? "YouTube検索" : "YouTube Music")
+                .font(.headline)
+                .foregroundColor(.white)
+            Spacer()
+            Button(action: {
+                showYouTubeSearch.toggle()
+                searchFocused = showYouTubeSearch
+            }) {
+                toolbarIcon(showYouTubeSearch ? "xmark" : "magnifyingglass")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showYouTubeSearch ? "検索を閉じる" : "YouTubeを検索")
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
+    }
+
+    private func toolbarIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundColor(Theme.accent)
+            .frame(width: 44, height: 44)
+            .background(Circle().fill(Theme.cardElevated))
+    }
+
+    private func openMusicPage(_ page: MusicPage) {
+        searchFocused = false
+        showYouTubeSearch = false
+        musicPage = page
+    }
 
     // MARK: Search field
 
@@ -115,7 +163,8 @@ struct SearchView: View {
 
             TextField(mode == .local ? "曲名・アーティスト名"
                       : (ytMode == .presenting ? "アーティスト名（Presentingを検索）" : "YouTube で検索"),
-                      text: $query)
+                      text: mode == .local ? $localQuery : $youtubeQuery)
+                .focused($searchFocused)
                 .font(.system(size: 15))
                 .foregroundColor(.white)
                 .tint(Theme.accent)
@@ -123,17 +172,20 @@ struct SearchView: View {
                 .submitLabel(SubmitLabel.search)
                 .onSubmit { runSearch() }
 
-            Button(action: runSearch) {
-                ZStack {
-                    Capsule().fill(Theme.accent)
-                    Text("検索")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(Color.black.opacity(0.9))
-                        .padding(.horizontal, 18)
+            if mode == .youtube {
+                Button(action: runSearch) {
+                    ZStack {
+                        Capsule().fill(Theme.accent)
+                        Text("検索")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(Color.black.opacity(0.9))
+                            .padding(.horizontal, 18)
+                    }
+                    .frame(height: 34)
                 }
-                .frame(height: 34)
+                .buttonStyle(.plain)
+                .disabled(trimmed.isEmpty)
             }
-            .buttonStyle(.plain)
         }
         .padding(.leading, 14)
         .padding(.trailing, 6)
@@ -149,39 +201,25 @@ struct SearchView: View {
     }
 
     private func runSearch() {
-        if mode == .youtube {
-            switch ytMode {
-            case .normal:
-                player.searchYouTube(trimmed, mode: "normal")
-            case .artist:
-                player.searchYouTube(trimmed, mode: "artist")
-            case .presenting:
-                player.searchYouTubePlaylists(trimmed)
-            }
+        guard mode == .youtube, !trimmed.isEmpty else { return }
+        searchFocused = false
+        switch ytMode {
+        case .normal, .artist:
+            player.searchYouTube(trimmed, mode: ytMode.bridgeMode)
+        case .presenting:
+            player.searchYouTubePlaylists(trimmed)
         }
     }
 
     // MARK: YouTube search mode
 
     private var ytModePicker: some View {
-        HStack(spacing: 8) {
+        Picker("YouTubeの検索方法", selection: $ytMode) {
             ForEach(YouTubeSearchMode.allCases) { item in
-                Button {
-                    ytMode = item
-                } label: {
-                    ZStack {
-                        Capsule().fill(ytMode == item ? Theme.accent : Theme.cardElevated)
-                        Text(item.rawValue)
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(ytMode == item ? Color.black.opacity(0.9) : Color.white)
-                            .padding(.horizontal, 8)
-                    }
-                    .frame(height: 28)
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.plain)
+                Text(item.rawValue).tag(item)
             }
         }
+        .pickerStyle(.segmented)
     }
 
     // MARK: Local results
@@ -189,7 +227,7 @@ struct SearchView: View {
     private var localSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text(trimmed.isEmpty ? "あなたへのおすすめ" : "検索結果")
+                Text(trimmed.isEmpty ? "ライブラリの曲" : "検索結果")
                     .font(.system(size: 17, weight: .bold))
                     .foregroundColor(Theme.accent)
                 Spacer()
@@ -198,13 +236,6 @@ struct SearchView: View {
                     .foregroundColor(Theme.tertiaryText)
             }
             .padding(.top, 2)
-
-            if trimmed.isEmpty {
-                Text("検索・再生・保存の傾向から選択")
-                    .font(.system(size: 10))
-                    .foregroundColor(Theme.tertiaryText)
-                    .padding(.top, -8)
-            }
 
             ForEach(results) { track in
                 resultCard(track, results: results)

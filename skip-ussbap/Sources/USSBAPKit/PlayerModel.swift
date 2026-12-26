@@ -32,6 +32,10 @@ public final class PlayerModel: ObservableObject {
     /// Whether personalized requests may use the logged-in cookie (persisted host-side).
     @Published private(set) var recommendUseAccount = false
 
+    @Published private(set) var likedMusic: [YouTubeVideo] = []
+    @Published private(set) var isLoadingLikedMusic = false
+    @Published private(set) var likedMusicError: String?
+
     // MARK: YouTube account (cookie login)
     @Published private(set) var isYouTubeLoggedIn = false
     @Published private(set) var youtubeAccount: YouTubeAccount?
@@ -371,6 +375,19 @@ public final class PlayerModel: ObservableObject {
         sharedPlayerBridge?.loadAccountMixes()
     }
 
+    func loadLikedMusic() {
+        guard isYouTubeLoggedIn, !isLoadingLikedMusic, let bridge = sharedPlayerBridge else { return }
+        isLoadingLikedMusic = true
+        likedMusicError = nil
+        bridge.loadLikedMusic()
+    }
+
+    public func didLoadLikedMusic(_ videos: [YouTubeVideo], error: String?) {
+        likedMusic = videos
+        likedMusicError = error
+        isLoadingLikedMusic = false
+    }
+
     /// Queue-play the logged-in account's Liked Music playlist.
     func playLikedMusic() {
         guard isYouTubeLoggedIn, !isLoadingAccountContent else { return }
@@ -562,6 +579,7 @@ public final class PlayerModel: ObservableObject {
         youtubeAccountWarning = warning
         isCheckingYouTubeAccount = false
         if !loggedIn || changedAccount {
+            didLoadLikedMusic([], error: nil)
             accountMixes = []
             accountMixesError = nil
             isLoadingAccountMixes = false

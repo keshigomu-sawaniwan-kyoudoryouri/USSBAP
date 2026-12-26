@@ -167,6 +167,28 @@ class PlayerModel: ObservableObject {
         }
     internal var _recommendUseAccount: skip.model.Published<Boolean> = skip.model.Published(false)
 
+    internal var likedMusic: Array<YouTubeVideo>
+        get() = _likedMusic.wrappedValue.sref({ this.likedMusic = it })
+        private set(newValue) {
+            objectWillChange.send()
+            _likedMusic.wrappedValue = newValue.sref()
+        }
+    internal var _likedMusic: skip.model.Published<Array<YouTubeVideo>> = skip.model.Published(arrayOf())
+    internal var isLoadingLikedMusic: Boolean
+        get() = _isLoadingLikedMusic.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _isLoadingLikedMusic.wrappedValue = newValue
+        }
+    internal var _isLoadingLikedMusic: skip.model.Published<Boolean> = skip.model.Published(false)
+    internal var likedMusicError: String?
+        get() = _likedMusicError.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _likedMusicError.wrappedValue = newValue
+        }
+    internal var _likedMusicError: skip.model.Published<String?> = skip.model.Published(null)
+
     // MARK: YouTube account (cookie login)
     internal var isYouTubeLoggedIn: Boolean
         get() = _isYouTubeLoggedIn.wrappedValue
@@ -759,6 +781,25 @@ class PlayerModel: ObservableObject {
         sharedPlayerBridge?.loadAccountMixes()
     }
 
+    internal fun loadLikedMusic() {
+        if (!isYouTubeLoggedIn || isLoadingLikedMusic) {
+            return
+        }
+        val bridge_0 = sharedPlayerBridge
+        if (bridge_0 == null) {
+            return
+        }
+        isLoadingLikedMusic = true
+        likedMusicError = null
+        bridge_0.loadLikedMusic()
+    }
+
+    fun didLoadLikedMusic(videos: Array<YouTubeVideo>, error: String?) {
+        likedMusic = videos
+        likedMusicError = error
+        isLoadingLikedMusic = false
+    }
+
     /// Queue-play the logged-in account's Liked Music playlist.
     internal fun playLikedMusic() {
         if (!isYouTubeLoggedIn || isLoadingAccountContent) {
@@ -980,6 +1021,7 @@ class PlayerModel: ObservableObject {
         youtubeAccountWarning = warning
         isCheckingYouTubeAccount = false
         if (!loggedIn || changedAccount) {
+            didLoadLikedMusic(arrayOf(), error = null)
             accountMixes = arrayOf()
             accountMixesError = null
             isLoadingAccountMixes = false

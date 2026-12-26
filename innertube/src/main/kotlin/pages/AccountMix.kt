@@ -14,6 +14,7 @@ data class AccountMix(
     val title: String,
     val subtitle: String?,
     val thumbnailUrl: String,
+    val fromHomeFeed: Boolean = false,
 )
 
 /**
@@ -41,6 +42,7 @@ fun HomePage.accountMixes(limit: Int = 20): List<AccountMix> {
                     title = item.title,
                     subtitle = subtitle,
                     thumbnailUrl = item.thumbnail,
+                    fromHomeFeed = true,
                 )
             )
             if (result.size >= limit) return result

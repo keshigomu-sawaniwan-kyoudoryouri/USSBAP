@@ -12,6 +12,7 @@ import SwiftUI
 struct ForYouView: View {
     @ObservedObject var player: PlayerModel
     var onClose: () -> Void
+    var musicPage: SearchView.MusicPage? = nil
 
     @State private var showModeDialog = false
 
@@ -36,6 +37,75 @@ struct ForYouView: View {
     }
 
     var body: some View {
+        if let page = musicPage {
+            musicPageContent(page)
+        } else {
+            recommendationsContent
+        }
+    }
+
+    private func musicPageContent(_ page: SearchView.MusicPage) -> some View {
+        ScrollView(showsIndicators: false) {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if page == .home {
+                    DeckSectionTitle(text: "ホームフィード")
+                    Button("FOR YOU", action: onClose)
+                        .foregroundColor(Theme.accent)
+                } else if page == .liked {
+                    HStack {
+                        DeckSectionTitle(text: "高く評価した音楽")
+                        Spacer()
+                        if player.isYouTubeLoggedIn {
+                            compactButton("更新") { player.loadLikedMusic() }
+                                .disabled(player.isLoadingLikedMusic)
+                        }
+                    }
+                } else {
+                    DeckSectionTitle(text: "プレイリスト")
+                }
+
+                if player.isCheckingYouTubeAccount {
+                    ProgressView()
+                } else if player.isYouTubeLoggedIn {
+                    if page == .liked {
+                        accountCard
+                        if player.isLoadingLikedMusic { ProgressView() }
+                        if let error = player.likedMusicError {
+                            Text(error).foregroundColor(Theme.alert)
+                        }
+                        if player.likedMusic.isEmpty && !player.isLoadingLikedMusic && player.likedMusicError == nil {
+                            Text("表示できる曲がありません").foregroundColor(Theme.secondaryText)
+                        }
+                        ForEach(player.likedMusic) { video in
+                            recommendCard(video)
+                        }
+                    } else {
+                        accountPlaybackStatus
+                        accountMixesSection
+                    }
+                } else {
+                    compactButton("YouTubeにログイン") {
+                        player.requestYouTubeLogin()
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 12)
+        }
+        .id(page)
+        .onAppear {
+            player.refreshYouTubeAccount(loadMixes: true)
+            if page == .liked { player.loadLikedMusic() }
+        }
+        .onChange(of: player.isYouTubeLoggedIn) { loggedIn in
+            if loggedIn && page == .liked { player.loadLikedMusic() }
+        }
+        .onChange(of: page) { destination in
+            if destination == .liked { player.loadLikedMusic() }
+        }
+    }
+
+    private var recommendationsContent: some View {
         // One ScrollView + top-level LazyVStack owns the vertical scroll for
         // the entire screen. A nested results-only LazyVStack used to take
         // over scrolling from the outer ScrollView, leaving the account card
@@ -270,32 +340,45 @@ struct ForYouView: View {
                 }
                 .disabled(player.isSavingLikedMusic)
 
-                if let progress = player.accountContentProgress {
-                    HStack(spacing: 7) {
-                        ProgressView()
-                            .tint(Theme.accent)
-                        Text(progress)
-                            .font(.system(size: 10))
-                            .foregroundColor(Theme.secondaryText)
-                            .lineLimit(1)
-                    }
-                }
+                accountPlaybackStatus
 
-                if let error = player.accountContentError {
-                    Text(error)
-                        .font(.system(size: 10))
-                        .foregroundColor(Theme.alert)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                accountMixesSection
+                if musicPage == nil { accountMixesSection }
             }
         }
     }
 
+    private var accountPlaybackStatus: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let progress = player.accountContentProgress {
+                HStack(spacing: 7) {
+                    ProgressView()
+                        .tint(Theme.accent)
+                    Text(progress)
+                        .font(.system(size: 10))
+                        .foregroundColor(Theme.secondaryText)
+                        .lineLimit(1)
+                }
+            }
+
+            if let error = player.accountContentError {
+                Text(error)
+                    .font(.system(size: 10))
+                    .foregroundColor(Theme.alert)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var visibleAccountMixes: [AccountMix] {
+        if musicPage == .home { return player.accountMixes.filter { $0.fromHomeFeed } }
+        if musicPage == .playlists { return player.accountMixes.filter { !$0.fromHomeFeed } }
+        var seen: Set<String> = []
+        return player.accountMixes.filter { seen.insert($0.id).inserted }
+    }
+
     private var accountMixesSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("アカウントのライブラリ（プレイリスト / アルバム）")
+            Text(musicPage == .home ? "YouTube Musicからのおすすめ" : "アカウントのライブラリ（プレイリスト / アルバム）")
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .foregroundColor(Theme.tertiaryText)
                 .padding(.top, 2)
@@ -320,8 +403,8 @@ struct ForYouView: View {
                 }
             }
 
-            if !player.accountMixes.isEmpty {
-                ForEach(player.accountMixes) { mix in
+            if !visibleAccountMixes.isEmpty {
+                ForEach(visibleAccountMixes) { mix in
                     Button(action: { player.playAccountMix(mix) }) {
                         HStack(spacing: 9) {
                             accountMixThumbnail(mix)
@@ -346,9 +429,9 @@ struct ForYouView: View {
                     .disabled(player.isLoadingAccountContent)
                 }
             } else if !player.isLoadingAccountMixes && player.accountMixesError == nil && !player.isCheckingYouTubeAccount {
-                compactButton("ライブラリを取得") {
-                    player.loadAccountMixes()
-                }
+                Text("表示できる項目がありません")
+                    .foregroundColor(Theme.secondaryText)
+                compactButton("再読み込み") { player.loadAccountMixes() }
             }
         }
     }

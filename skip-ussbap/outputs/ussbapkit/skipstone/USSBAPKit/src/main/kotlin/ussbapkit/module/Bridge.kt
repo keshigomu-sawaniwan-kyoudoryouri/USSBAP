@@ -83,6 +83,8 @@ open class PlayerBridge {
 
     open fun loadAccountMixes() = Unit
 
+    open fun loadLikedMusic() = Unit
+
     open fun playLikedMusic() = Unit
 
     open fun playAccountMix(mix: AccountMix) = Unit

@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import skip.lib.*
 import skip.lib.Array
+import skip.lib.Set
 
 import skip.ui.*
 import skip.foundation.*
@@ -32,6 +33,12 @@ internal class ForYouView: View, MutableStruct {
         }
     internal var _player: skip.ui.Bindable<PlayerModel>
     internal var onClose: () -> Unit
+        set(newValue) {
+            willmutate()
+            field = newValue
+            didmutate()
+        }
+    internal var musicPage: SearchView.MusicPage? = null
         set(newValue) {
             willmutate()
             field = newValue
@@ -65,7 +72,114 @@ internal class ForYouView: View, MutableStruct {
 
     override fun body(): View {
         return ComposeBuilder { composectx: ComposeContext ->
-            ScrollView(showsIndicators = false) { ->
+            linvokeComposable l@{
+                val matchtarget_0 = musicPage
+                if (matchtarget_0 != null) {
+                    val page = matchtarget_0
+                    return@l musicPageContent(page).Compose(composectx)
+                } else {
+                    return@l recommendationsContent.Compose(composectx)
+                }
+            }
+            ComposeResult.ok
+        }
+    }
+
+    @Composable
+    @Suppress("UNCHECKED_CAST")
+    override fun Evaluate(context: ComposeContext, options: Int): kotlin.collections.List<Renderable> {
+        val rememberedshowModeDialog by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showModeDialog) }
+        _showModeDialog = rememberedshowModeDialog
+
+        return super.Evaluate(context, options)
+    }
+
+    private fun musicPageContent(page: SearchView.MusicPage): View {
+        return ScrollView(showsIndicators = false) { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                LazyVStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                    ComposeBuilder { composectx: ComposeContext ->
+                        if (page == SearchView.MusicPage.home) {
+                            DeckSectionTitle(text = "ホームフィード").Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "FOR YOU"), action = onClose)
+                                .foregroundColor(Theme.accent).Compose(composectx)
+                        } else if (page == SearchView.MusicPage.liked) {
+                            HStack { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    DeckSectionTitle(text = "高く評価した音楽").Compose(composectx)
+                                    Spacer().Compose(composectx)
+                                    if (player.isYouTubeLoggedIn) {
+                                        compactButton("更新") { -> player.loadLikedMusic() }
+                                            .disabled(player.isLoadingLikedMusic).Compose(composectx)
+                                    }
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                        } else {
+                            DeckSectionTitle(text = "プレイリスト").Compose(composectx)
+                        }
+
+                        if (player.isCheckingYouTubeAccount) {
+                            ProgressView().Compose(composectx)
+                        } else if (player.isYouTubeLoggedIn) {
+                            if (page == SearchView.MusicPage.liked) {
+                                accountCard.Compose(composectx)
+                                if (player.isLoadingLikedMusic) {
+                                    ProgressView().Compose(composectx)
+                                }
+                                player.likedMusicError?.let { error ->
+                                    Text(error).foregroundColor(Theme.alert).Compose(composectx)
+                                }
+                                if (player.likedMusic.isEmpty && !player.isLoadingLikedMusic && player.likedMusicError == null) {
+                                    Text(LocalizedStringKey(stringLiteral = "表示できる曲がありません")).foregroundColor(Theme.secondaryText).Compose(composectx)
+                                }
+                                ForEach(player.likedMusic) { video ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        recommendCard(video).Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }.Compose(composectx)
+                            } else {
+                                accountPlaybackStatus.Compose(composectx)
+                                accountMixesSection.Compose(composectx)
+                            }
+                        } else {
+                            compactButton("YouTubeにログイン") { -> player.requestYouTubeLogin() }.Compose(composectx)
+                        }
+                        ComposeResult.ok
+                    }
+                }
+                .padding(Edge.Set.horizontal, 14.0)
+                .padding(Edge.Set.bottom, 12.0).Compose(composectx)
+                ComposeResult.ok
+            }
+        }
+        .id(page)
+        .onAppear { ->
+            player.refreshYouTubeAccount(loadMixes = true)
+            if (page == SearchView.MusicPage.liked) {
+                player.loadLikedMusic()
+            }
+        }
+        .onChange(of = player.isYouTubeLoggedIn) { loggedIn ->
+            if (loggedIn && page == SearchView.MusicPage.liked) {
+                player.loadLikedMusic()
+            }
+        }
+        .onChange(of = page) { destination ->
+            if (destination == SearchView.MusicPage.liked) {
+                player.loadLikedMusic()
+            }
+        }
+    }
+
+    private val recommendationsContent: View
+        get() {
+            // One ScrollView + top-level LazyVStack owns the vertical scroll for
+            // the entire screen. A nested results-only LazyVStack used to take
+            // over scrolling from the outer ScrollView, leaving the account card
+            // fixed and the generated results unreachable below it.
+            return ScrollView(showsIndicators = false) { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     LazyVStack(alignment = HorizontalAlignment.leading, spacing = 10.0) { ->
                         ComposeBuilder { composectx: ComposeContext ->
@@ -254,18 +368,8 @@ internal class ForYouView: View, MutableStruct {
                     ComposeResult.ok
                 }
             }
-            .onAppear { -> player.refreshYouTubeAccount(loadMixes = true) }.Compose(composectx)
+            .onAppear { -> player.refreshYouTubeAccount(loadMixes = true) }
         }
-    }
-
-    @Composable
-    @Suppress("UNCHECKED_CAST")
-    override fun Evaluate(context: ComposeContext, options: Int): kotlin.collections.List<Renderable> {
-        val rememberedshowModeDialog by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showModeDialog) }
-        _showModeDialog = rememberedshowModeDialog
-
-        return super.Evaluate(context, options)
-    }
 
     // MARK: - YT MUSIC account card
 
@@ -362,28 +466,11 @@ internal class ForYouView: View, MutableStruct {
                             compactButton(if (player.isSavingLikedMusic) "保存中…" else "高く評価した曲をプレイリストに保存") { -> player.saveLikedMusicPlaylist() }
                                 .disabled(player.isSavingLikedMusic).Compose(composectx)
 
-                            player.accountContentProgress?.let { progress ->
-                                HStack(spacing = 7.0) { ->
-                                    ComposeBuilder { composectx: ComposeContext ->
-                                        ProgressView()
-                                            .tint(Theme.accent).Compose(composectx)
-                                        Text(progress)
-                                            .font(Font.system(size = 10.0))
-                                            .foregroundColor(Theme.secondaryText)
-                                            .lineLimit(1).Compose(composectx)
-                                        ComposeResult.ok
-                                    }
-                                }.Compose(composectx)
-                            }
+                            accountPlaybackStatus.Compose(composectx)
 
-                            player.accountContentError?.let { error ->
-                                Text(error)
-                                    .font(Font.system(size = 10.0))
-                                    .foregroundColor(Theme.alert)
-                                    .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+                            if (musicPage == null) {
+                                accountMixesSection.Compose(composectx)
                             }
-
-                            accountMixesSection.Compose(composectx)
                             ComposeResult.ok
                         }
                     }.Compose(composectx)
@@ -392,11 +479,52 @@ internal class ForYouView: View, MutableStruct {
             }
         }
 
+    private val accountPlaybackStatus: View
+        get() {
+            return VStack(alignment = HorizontalAlignment.leading, spacing = 6.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    player.accountContentProgress?.let { progress ->
+                        HStack(spacing = 7.0) { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                ProgressView()
+                                    .tint(Theme.accent).Compose(composectx)
+                                Text(progress)
+                                    .font(Font.system(size = 10.0))
+                                    .foregroundColor(Theme.secondaryText)
+                                    .lineLimit(1).Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }.Compose(composectx)
+                    }
+
+                    player.accountContentError?.let { error ->
+                        Text(error)
+                            .font(Font.system(size = 10.0))
+                            .foregroundColor(Theme.alert)
+                            .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+                    }
+                    ComposeResult.ok
+                }
+            }
+        }
+
+    private val visibleAccountMixes: Array<AccountMix>
+        get() {
+            if (musicPage == SearchView.MusicPage.home) {
+                return player.accountMixes.filter { it -> it.fromHomeFeed }
+            }
+            if (musicPage == SearchView.MusicPage.playlists) {
+                return player.accountMixes.filter { it -> !it.fromHomeFeed }
+            }
+            var seen: Set<String> = setOf()
+            return player.accountMixes.filter { it -> seen.insert(it.id).inserted }
+        }
+
     private val accountMixesSection: View
         get() {
             return VStack(alignment = HorizontalAlignment.leading, spacing = 6.0) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    Text(LocalizedStringKey(stringLiteral = "アカウントのライブラリ（プレイリスト / アルバム）"))
+                    Text(if (musicPage == SearchView.MusicPage.home) "YouTube Musicからのおすすめ" else "アカウントのライブラリ（プレイリスト / アルバム）")
                         .font(Font.system(size = 10.0, weight = Font.Weight.semibold, design = Font.Design.monospaced))
                         .foregroundColor(Theme.tertiaryText)
                         .padding(Edge.Set.top, 2.0).Compose(composectx)
@@ -422,8 +550,8 @@ internal class ForYouView: View, MutableStruct {
                         compactButton("ライブラリを再読み込み") { -> player.loadAccountMixes() }.Compose(composectx)
                     }
 
-                    if (!player.accountMixes.isEmpty) {
-                        ForEach(player.accountMixes) { mix ->
+                    if (!visibleAccountMixes.isEmpty) {
+                        ForEach(visibleAccountMixes) { mix ->
                             ComposeBuilder { composectx: ComposeContext ->
                                 Button(action = { -> player.playAccountMix(mix) }) { ->
                                     ComposeBuilder { composectx: ComposeContext ->
@@ -460,7 +588,9 @@ internal class ForYouView: View, MutableStruct {
                             }
                         }.Compose(composectx)
                     } else if (!player.isLoadingAccountMixes && player.accountMixesError == null && !player.isCheckingYouTubeAccount) {
-                        compactButton("ライブラリを取得") { -> player.loadAccountMixes() }.Compose(composectx)
+                        Text(LocalizedStringKey(stringLiteral = "表示できる項目がありません"))
+                            .foregroundColor(Theme.secondaryText).Compose(composectx)
+                        compactButton("再読み込み") { -> player.loadAccountMixes() }.Compose(composectx)
                     }
                     ComposeResult.ok
                 }
@@ -471,12 +601,12 @@ internal class ForYouView: View, MutableStruct {
         return Group { ->
             ComposeBuilder { composectx: ComposeContext ->
                 linvokeComposable l@{
-                    val matchtarget_0 = mix.thumbnailURL
-                    if (matchtarget_0 != null) {
-                        val text = matchtarget_0
-                        val matchtarget_1 = (try { URL(string = text) } catch (_: NullReturnException) { null })
-                        if (matchtarget_1 != null) {
-                            val url = matchtarget_1
+                    val matchtarget_1 = mix.thumbnailURL
+                    if (matchtarget_1 != null) {
+                        val text = matchtarget_1
+                        val matchtarget_2 = (try { URL(string = text) } catch (_: NullReturnException) { null })
+                        if (matchtarget_2 != null) {
+                            val url = matchtarget_2
                             return@l AsyncImage(url = url, scale = 1.0, content = { image ->
                                 ComposeBuilder { composectx: ComposeContext ->
                                     image.resizable().aspectRatio(contentMode = ContentMode.fill).Compose(composectx)
@@ -612,9 +742,9 @@ internal class ForYouView: View, MutableStruct {
                     }
                 }.Compose(composectx)
 
-                val matchtarget_2 = player.downloadProgress[video.id]
-                if (matchtarget_2 != null) {
-                    val progress = matchtarget_2
+                val matchtarget_3 = player.downloadProgress[video.id]
+                if (matchtarget_3 != null) {
+                    val progress = matchtarget_3
                     ProgressView(value = progress)
                         .tint(Theme.accent)
                         .padding(Edge.Set.top, 10.0).Compose(composectx)
@@ -645,12 +775,12 @@ internal class ForYouView: View, MutableStruct {
         return Group { ->
             ComposeBuilder { composectx: ComposeContext ->
                 linvokeComposable l@{
-                    val matchtarget_3 = video.thumbnailURL
-                    if (matchtarget_3 != null) {
-                        val text = matchtarget_3
-                        val matchtarget_4 = (try { URL(string = text) } catch (_: NullReturnException) { null })
-                        if (matchtarget_4 != null) {
-                            val url = matchtarget_4
+                    val matchtarget_4 = video.thumbnailURL
+                    if (matchtarget_4 != null) {
+                        val text = matchtarget_4
+                        val matchtarget_5 = (try { URL(string = text) } catch (_: NullReturnException) { null })
+                        if (matchtarget_5 != null) {
+                            val url = matchtarget_5
                             return@l AsyncImage(url = url, scale = 1.0, content = { image ->
                                 ComposeBuilder { composectx: ComposeContext ->
                                     image.resizable().aspectRatio(contentMode = ContentMode.fill).Compose(composectx)
@@ -695,7 +825,7 @@ internal class ForYouView: View, MutableStruct {
         }
     }
 
-    private constructor(player: PlayerModel, onClose: () -> Unit, showModeDialog: Boolean = false, privatep: Nothing? = null) {
+    private constructor(player: PlayerModel, onClose: () -> Unit, musicPage: SearchView.MusicPage? = null, showModeDialog: Boolean = false, privatep: Nothing? = null) {
         this.genreChips = arrayOf(
             "J-Pop",
             "Pop",
@@ -712,16 +842,18 @@ internal class ForYouView: View, MutableStruct {
         )
         this._player = skip.ui.Bindable(player)
         this.onClose = onClose
+        this.musicPage = musicPage
         this._showModeDialog = skip.ui.State(showModeDialog)
     }
 
-    constructor(player: PlayerModel, onClose: () -> Unit): this(player = player, onClose = onClose, privatep = null) {
+    constructor(player: PlayerModel, onClose: () -> Unit, musicPage: SearchView.MusicPage? = null): this(player = player, onClose = onClose, musicPage = musicPage, privatep = null) {
     }
 
     private constructor(copy: MutableStruct) {
         @Suppress("NAME_SHADOWING", "UNCHECKED_CAST") val copy = copy as ForYouView
         this._player = skip.ui.Bindable(copy.player)
         this.onClose = copy.onClose
+        this.musicPage = copy.musicPage
         this._showModeDialog = skip.ui.State(copy.showModeDialog)
         this.genreChips = copy.genreChips
     }

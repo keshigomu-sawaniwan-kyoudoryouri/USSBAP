@@ -991,10 +991,10 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         accountMixesJob = accountScope.launch {
             val result = withContext(Dispatchers.IO) {
                 val library = YouTube.accountLibrary(limit = 40)
-                val songMixes = YouTube.accountSongMixes()
-                if (songMixes.isFailure) library else library.fold(
-                    onSuccess = { Result.success((songMixes.getOrThrow() + it).distinctBy { mix -> mix.playlistId }) },
-                    onFailure = { if (songMixes.getOrThrow().isEmpty()) library else songMixes },
+                val homeFeed = YouTube.accountHomeFeed()
+                if (homeFeed.isFailure) library else library.fold(
+                    onSuccess = { Result.success(homeFeed.getOrThrow() + it) },
+                    onFailure = { if (homeFeed.getOrThrow().isEmpty()) library else homeFeed },
                 )
             }
             result.fold(
@@ -1005,6 +1005,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                             title = mix.title,
                             subtitle = mix.subtitle ?: "ライブラリ",
                             thumbnailURL = mix.thumbnailUrl.takeIf { it.isNotBlank() },
+                            fromHomeFeed = mix.fromHomeFeed,
                         )
                     }
                     mainHandler.post {
@@ -1020,6 +1021,31 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                     }
                 },
             )
+        }
+    }
+
+    private var likedMusicJob: Job? = null
+
+    override fun loadLikedMusic() {
+        likedMusicJob?.cancel()
+        likedMusicJob = accountScope.launch {
+            val result = YouTube.likedMusic(limit = 300).map { songs ->
+                songs.map(RecommendationEngine::toRecTrack).map { track ->
+                    YouTubeVideo(
+                        id = track.videoId,
+                        title = track.title,
+                        channel = track.artist,
+                        duration = track.durationSeconds,
+                        thumbnailURL = track.thumbnailUrl.takeIf { it.isNotEmpty() },
+                    )
+                }
+            }
+            withContext(Dispatchers.Main) {
+                PlayerModel.shared.didLoadLikedMusic(
+                    skip.lib.Array(result.getOrNull().orEmpty()),
+                    result.exceptionOrNull()?.let { "高く評価した曲を取得できませんでした" },
+                )
+            }
         }
     }
 

@@ -29,12 +29,18 @@ internal class SearchView: View {
         }
     internal var _mode: Binding<SearchView.SearchMode>
 
-    private var query: String
-        get() = _query.wrappedValue
+    private var localQuery: String
+        get() = _localQuery.wrappedValue
         set(newValue) {
-            _query.wrappedValue = newValue
+            _localQuery.wrappedValue = newValue
         }
-    private var _query: skip.ui.State<String>
+    private var _localQuery: skip.ui.State<String>
+    private var youtubeQuery: String
+        get() = _youtubeQuery.wrappedValue
+        set(newValue) {
+            _youtubeQuery.wrappedValue = newValue
+        }
+    private var _youtubeQuery: skip.ui.State<String>
     private var savedIDs: Set<String>
         get() = _savedIDs.wrappedValue.sref({ this.savedIDs = it })
         set(newValue) {
@@ -53,16 +59,40 @@ internal class SearchView: View {
             _showForYou.wrappedValue = newValue
         }
     private var _showForYou: skip.ui.State<Boolean>
-    private var showDestinationDialog: Boolean
-        get() = _showDestinationDialog.wrappedValue
+    private var showYouTubeSearch: Boolean
+        get() = _showYouTubeSearch.wrappedValue
         set(newValue) {
-            _showDestinationDialog.wrappedValue = newValue
+            _showYouTubeSearch.wrappedValue = newValue
         }
-    private var _showDestinationDialog: skip.ui.State<Boolean>
+    private var _showYouTubeSearch: skip.ui.State<Boolean>
+    private var showMusicMenu: Boolean
+        get() = _showMusicMenu.wrappedValue
+        set(newValue) {
+            _showMusicMenu.wrappedValue = newValue
+        }
+    private var _showMusicMenu: skip.ui.State<Boolean>
+    private var musicPage: SearchView.MusicPage
+        get() = _musicPage.wrappedValue
+        set(newValue) {
+            _musicPage.wrappedValue = newValue
+        }
+    private var _musicPage: skip.ui.State<SearchView.MusicPage>
+    private var searchFocused: Boolean
+        get() = _searchFocused.wrappedValue
+        set(newValue) {
+            _searchFocused.wrappedValue = newValue
+        }
+    private var _searchFocused = skip.ui.FocusState<Boolean>(false)
+
+    internal enum class MusicPage {
+        home,
+        liked,
+        playlists;
+    }
 
     @androidx.annotation.Keep
     internal enum class SearchMode(override val rawValue: String, @Suppress("UNUSED_PARAMETER") unusedp: Nothing? = null): CaseIterable, Identifiable<String>, RawRepresentable<String> {
-        local("ローカル"),
+        local("ライブラリ"),
         youtube("YouTube");
 
         override val id: String
@@ -72,7 +102,7 @@ internal class SearchView: View {
         companion object: CaseIterableCompanion<SearchView.SearchMode> {
             fun init(rawValue: String): SearchView.SearchMode? {
                 return when (rawValue) {
-                    "ローカル" -> SearchMode.local
+                    "ライブラリ" -> SearchMode.local
                     "YouTube" -> SearchMode.youtube
                     else -> null
                 }
@@ -118,7 +148,7 @@ internal class SearchView: View {
     }
 
     private val trimmed: String
-        get() = query.trimmingCharacters(in_ = CharacterSet.whitespacesAndNewlines)
+        get() = (if (mode == SearchView.SearchMode.local) localQuery else youtubeQuery).trimmingCharacters(in_ = CharacterSet.whitespacesAndNewlines)
 
     private val results: Array<Track>
         get() {
@@ -142,8 +172,11 @@ internal class SearchView: View {
     @Composable
     @Suppress("UNCHECKED_CAST")
     override fun Evaluate(context: ComposeContext, options: Int): kotlin.collections.List<Renderable> {
-        val rememberedquery by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<String>, Any>) { mutableStateOf(_query) }
-        _query = rememberedquery
+        val rememberedlocalQuery by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<String>, Any>) { mutableStateOf(_localQuery) }
+        _localQuery = rememberedlocalQuery
+
+        val rememberedyoutubeQuery by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<String>, Any>) { mutableStateOf(_youtubeQuery) }
+        _youtubeQuery = rememberedyoutubeQuery
 
         val rememberedsavedIDs by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Set<String>>, Any>) { mutableStateOf(_savedIDs) }
         _savedIDs = rememberedsavedIDs
@@ -154,92 +187,143 @@ internal class SearchView: View {
         val rememberedshowForYou by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showForYou) }
         _showForYou = rememberedshowForYou
 
-        val rememberedshowDestinationDialog by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showDestinationDialog) }
-        _showDestinationDialog = rememberedshowDestinationDialog
+        val rememberedshowYouTubeSearch by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showYouTubeSearch) }
+        _showYouTubeSearch = rememberedshowYouTubeSearch
+
+        val rememberedshowMusicMenu by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showMusicMenu) }
+        _showMusicMenu = rememberedshowMusicMenu
+
+        val rememberedmusicPage by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<SearchView.MusicPage>, Any>) { mutableStateOf(_musicPage) }
+        _musicPage = rememberedmusicPage
+
+        val rememberedsearchFocused by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.FocusState<Boolean>, Any>) { mutableStateOf(_searchFocused) }
+        _searchFocused = rememberedsearchFocused
 
         return super.Evaluate(context, options)
     }
 
     private val searchContent: View
         get() {
-            return ScrollView(showsIndicators = false) { ->
+            return VStack(spacing = 0.0) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    VStack(alignment = HorizontalAlignment.leading, spacing = 14.0) { ->
+                    Picker(LocalizedStringKey(stringLiteral = "検索の種類"), selection = Binding({ _mode.wrappedValue }, { it -> _mode.wrappedValue = it })) { ->
                         ComposeBuilder { composectx: ComposeContext ->
-                            DeckSectionTitle(text = "SEARCH").Compose(composectx)
-                            Text(if (mode == SearchView.SearchMode.local) "ローカル音源から曲名・アーティスト名で検索" else "YouTube を検索し、そのままストリーミング再生できます。保存は各曲のダウンロードから")
-                                .font(Font.system(size = 11.0))
-                                .foregroundColor(Theme.secondaryText).Compose(composectx)
-
-                            // Single destination switcher: FOR YOU / ローカル / YouTube.
-                            Button(action = { -> showDestinationDialog = true }) { ->
+                            ForEach(SearchMode.allCases) { item ->
                                 ComposeBuilder { composectx: ComposeContext ->
-                                    ZStack { ->
-                                        ComposeBuilder { composectx: ComposeContext ->
-                                            Capsule().fill(Theme.cardElevated).Compose(composectx)
-                                            HStack(spacing = 6.0) { ->
-                                                ComposeBuilder { composectx: ComposeContext ->
-                                                    Text({
-                                                        val str = LocalizedStringKey.StringInterpolation(literalCapacity = 0, interpolationCount = 0)
-                                                        str.appendLiteral("検索先: ")
-                                                        str.appendInterpolation(if (showForYou) "FOR YOU" else mode.rawValue)
-                                                        LocalizedStringKey(stringInterpolation = str)
-                                                    }())
-                                                        .font(Font.system(size = 13.0, weight = Font.Weight.bold))
-                                                        .foregroundColor(Color.white).Compose(composectx)
-                                                    Image(systemName = "chevron.down")
-                                                        .font(Font.system(size = 11.0, weight = Font.Weight.bold))
-                                                        .foregroundColor(Color.white).Compose(composectx)
-                                                    ComposeResult.ok
-                                                }
-                                            }.Compose(composectx)
-                                            ComposeResult.ok
-                                        }
-                                    }
-                                    .frame(height = 38.0)
-                                    .frame(maxWidth = Double.infinity).Compose(composectx)
-                                    ComposeResult.ok
-                                }
-                            }
-                            .buttonStyle(PlainButtonStyle.plain)
-                            .confirmationDialog(LocalizedStringKey(stringLiteral = "検索先を選択"), isPresented = Binding({ _showDestinationDialog.wrappedValue }, { it -> _showDestinationDialog.wrappedValue = it })) { ->
-                                ComposeBuilder { composectx: ComposeContext ->
-                                    Button(LocalizedStringKey(stringLiteral = "FOR YOU")) { -> showForYou = true }.Compose(composectx)
-                                    Button(LocalizedStringKey(stringLiteral = "ローカル")) { ->
-                                        mode = SearchView.SearchMode.local
-                                        showForYou = false
-                                    }.Compose(composectx)
-                                    Button(LocalizedStringKey(stringLiteral = "YouTube")) { ->
-                                        mode = SearchView.SearchMode.youtube
-                                        showForYou = false
-                                    }.Compose(composectx)
-                                    Button(LocalizedStringKey(stringLiteral = "キャンセル"), role = ButtonRole.cancel) { ->  }.Compose(composectx)
+                                    Text(item.rawValue).tag(item).Compose(composectx)
                                     ComposeResult.ok
                                 }
                             }.Compose(composectx)
-
-                            if (mode == SearchView.SearchMode.youtube) {
-                                ytModePicker.Compose(composectx)
-                            }
-                            searchField.Compose(composectx)
-
-                            if (mode == SearchView.SearchMode.local) {
-                                localSection.Compose(composectx)
-                            } else {
-                                youtubeSection.Compose(composectx)
-                            }
                             ComposeResult.ok
                         }
                     }
+                    .pickerStyle(PickerStyle.segmented)
                     .padding(Edge.Set.horizontal, 14.0)
-                    .padding(Edge.Set.top, 4.0)
-                    .padding(Edge.Set.bottom, 18.0).Compose(composectx)
+                    .padding(Edge.Set.vertical, 8.0).Compose(composectx)
+
+                    if (mode == SearchView.SearchMode.youtube) {
+                        youtubeToolbar.Compose(composectx)
+                        if (showYouTubeSearch) {
+                            VStack(spacing = 8.0) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    ytModePicker.Compose(composectx)
+                                    searchField.Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }
+                            .padding(Edge.Set.horizontal, 14.0)
+                            .padding(Edge.Set.bottom, 8.0).Compose(composectx)
+                        }
+                    }
+
+                    if (mode == SearchView.SearchMode.youtube && !showYouTubeSearch) {
+                        ForYouView(player = player, onClose = { -> showForYou = true }, musicPage = musicPage).Compose(composectx)
+                    } else {
+                        ScrollView(showsIndicators = false) { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                VStack(alignment = HorizontalAlignment.leading, spacing = 14.0) { ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        if (mode == SearchView.SearchMode.local) {
+                                            searchField.Compose(composectx)
+                                            Button(LocalizedStringKey(stringLiteral = "FOR YOU")) { -> showForYou = true }
+                                                .foregroundColor(Theme.accent).Compose(composectx)
+                                            localSection.Compose(composectx)
+                                        } else {
+                                            youtubeSection.Compose(composectx)
+                                        }
+                                        ComposeResult.ok
+                                    }
+                                }
+                                .padding(Edge.Set.horizontal, 14.0)
+                                .padding(Edge.Set.top, 4.0)
+                                .padding(Edge.Set.bottom, 18.0).Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }
+                        .id(mode.rawValue).Compose(composectx)
+                    }
                     ComposeResult.ok
                 }
             }
         }
 
-    // MARK: Mode
+    private val youtubeToolbar: View
+        get() {
+            return HStack(spacing = 12.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    Button(action = { -> showMusicMenu = true }) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            toolbarIcon("line.3.horizontal").Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .buttonStyle(PlainButtonStyle.plain)
+                    .accessibilityLabel(LocalizedStringKey(stringLiteral = "YouTube Musicメニュー"))
+                    .confirmationDialog(LocalizedStringKey(stringLiteral = "YouTube Music"), isPresented = Binding({ _showMusicMenu.wrappedValue }, { it -> _showMusicMenu.wrappedValue = it })) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            Button(LocalizedStringKey(stringLiteral = "ホームフィード")) { -> openMusicPage(SearchView.MusicPage.home) }.Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "高く評価した音楽")) { -> openMusicPage(SearchView.MusicPage.liked) }.Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "プレイリスト")) { -> openMusicPage(SearchView.MusicPage.playlists) }.Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "YouTubeアカウント")) { -> player.requestYouTubeLogin() }.Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+
+                    Text(if (showYouTubeSearch) "YouTube検索" else "YouTube Music")
+                        .font(Font.headline)
+                        .foregroundColor(Color.white).Compose(composectx)
+                    Spacer().Compose(composectx)
+                    Button(action = { ->
+                        showYouTubeSearch = !showYouTubeSearch
+                        searchFocused = showYouTubeSearch
+                    }) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            toolbarIcon(if (showYouTubeSearch) "xmark" else "magnifyingglass").Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .buttonStyle(PlainButtonStyle.plain)
+                    .accessibilityLabel(if (showYouTubeSearch) "検索を閉じる" else "YouTubeを検索").Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .padding(Edge.Set.horizontal, 14.0)
+            .padding(Edge.Set.bottom, 8.0)
+        }
+
+    private fun toolbarIcon(name: String): View {
+        return Image(systemName = name)
+            .font(Font.system(size = 17.0, weight = Font.Weight.semibold))
+            .foregroundColor(Theme.accent)
+            .frame(width = 44.0, height = 44.0)
+            .background(Circle().fill(Theme.cardElevated))
+    }
+
+    private fun openMusicPage(page: SearchView.MusicPage) {
+        searchFocused = false
+        showYouTubeSearch = false
+        musicPage = page
+    }
 
     // MARK: Search field
 
@@ -251,7 +335,8 @@ internal class SearchView: View {
                         .font(Font.system(size = 17.0, weight = Font.Weight.medium))
                         .foregroundColor(Theme.accent).Compose(composectx)
 
-                    TextField(if (mode == SearchView.SearchMode.local) "曲名・アーティスト名" else (if (ytMode == SearchView.YouTubeSearchMode.presenting) "アーティスト名（Presentingを検索）" else "YouTube で検索"), text = Binding({ _query.wrappedValue }, { it -> _query.wrappedValue = it }))
+                    TextField(if (mode == SearchView.SearchMode.local) "曲名・アーティスト名" else (if (ytMode == SearchView.YouTubeSearchMode.presenting) "アーティスト名（Presentingを検索）" else "YouTube で検索"), text = if (mode == SearchView.SearchMode.local) Binding({ _localQuery.wrappedValue }, { it -> _localQuery.wrappedValue = it }) else Binding({ _youtubeQuery.wrappedValue }, { it -> _youtubeQuery.wrappedValue = it }))
+                        .focused(Binding({ _searchFocused.wrappedValue }, { it -> _searchFocused.wrappedValue = it }))
                         .font(Font.system(size = 15.0))
                         .foregroundColor(Color.white)
                         .tint(Theme.accent)
@@ -259,23 +344,26 @@ internal class SearchView: View {
                         .submitLabel(SubmitLabel.search)
                         .onSubmit { -> runSearch() }.Compose(composectx)
 
-                    Button(action = ::runSearch) { ->
-                        ComposeBuilder { composectx: ComposeContext ->
-                            ZStack { ->
-                                ComposeBuilder { composectx: ComposeContext ->
-                                    Capsule().fill(Theme.accent).Compose(composectx)
-                                    Text(LocalizedStringKey(stringLiteral = "検索"))
-                                        .font(Font.system(size = 13.0, weight = Font.Weight.bold))
-                                        .foregroundColor(Color.black.opacity(0.9))
-                                        .padding(Edge.Set.horizontal, 18.0).Compose(composectx)
-                                    ComposeResult.ok
+                    if (mode == SearchView.SearchMode.youtube) {
+                        Button(action = ::runSearch) { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                ZStack { ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        Capsule().fill(Theme.accent).Compose(composectx)
+                                        Text(LocalizedStringKey(stringLiteral = "検索"))
+                                            .font(Font.system(size = 13.0, weight = Font.Weight.bold))
+                                            .foregroundColor(Color.black.opacity(0.9))
+                                            .padding(Edge.Set.horizontal, 18.0).Compose(composectx)
+                                        ComposeResult.ok
+                                    }
                                 }
+                                .frame(height = 34.0).Compose(composectx)
+                                ComposeResult.ok
                             }
-                            .frame(height = 34.0).Compose(composectx)
-                            ComposeResult.ok
                         }
+                        .buttonStyle(PlainButtonStyle.plain)
+                        .disabled(trimmed.isEmpty).Compose(composectx)
                     }
-                    .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
                     ComposeResult.ok
                 }
             }
@@ -289,12 +377,13 @@ internal class SearchView: View {
         }
 
     private fun runSearch() {
-        if (mode == SearchView.SearchMode.youtube) {
-            when (ytMode) {
-                SearchView.YouTubeSearchMode.normal -> player.searchYouTube(trimmed, mode = "normal")
-                SearchView.YouTubeSearchMode.artist -> player.searchYouTube(trimmed, mode = "artist")
-                SearchView.YouTubeSearchMode.presenting -> player.searchYouTubePlaylists(trimmed)
-            }
+        if ((mode != SearchView.SearchMode.youtube) || trimmed.isEmpty) {
+            return
+        }
+        searchFocused = false
+        when (ytMode) {
+            SearchView.YouTubeSearchMode.normal, SearchView.YouTubeSearchMode.artist -> player.searchYouTube(trimmed, mode = ytMode.bridgeMode)
+            SearchView.YouTubeSearchMode.presenting -> player.searchYouTubePlaylists(trimmed)
         }
     }
 
@@ -302,34 +391,18 @@ internal class SearchView: View {
 
     private val ytModePicker: View
         get() {
-            return HStack(spacing = 8.0) { ->
+            return Picker(LocalizedStringKey(stringLiteral = "YouTubeの検索方法"), selection = Binding({ _ytMode.wrappedValue }, { it -> _ytMode.wrappedValue = it })) { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     ForEach(YouTubeSearchMode.allCases) { item ->
                         ComposeBuilder { composectx: ComposeContext ->
-                            Button(action = { -> ytMode = item }, label = { ->
-                                ComposeBuilder { composectx: ComposeContext ->
-                                    ZStack { ->
-                                        ComposeBuilder { composectx: ComposeContext ->
-                                            Capsule().fill(if (ytMode == item) Theme.accent else Theme.cardElevated).Compose(composectx)
-                                            Text(item.rawValue)
-                                                .font(Font.system(size = 12.0, weight = Font.Weight.bold))
-                                                .foregroundColor(if (ytMode == item) Color.black.opacity(0.9) else Color.white)
-                                                .padding(Edge.Set.horizontal, 8.0).Compose(composectx)
-                                            ComposeResult.ok
-                                        }
-                                    }
-                                    .frame(height = 28.0)
-                                    .frame(maxWidth = Double.infinity).Compose(composectx)
-                                    ComposeResult.ok
-                                }
-                            })
-                            .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+                            Text(item.rawValue).tag(item).Compose(composectx)
                             ComposeResult.ok
                         }
                     }.Compose(composectx)
                     ComposeResult.ok
                 }
             }
+            .pickerStyle(PickerStyle.segmented)
         }
 
     // MARK: Local results
@@ -340,7 +413,7 @@ internal class SearchView: View {
                 ComposeBuilder { composectx: ComposeContext ->
                     HStack(alignment = VerticalAlignment.firstTextBaseline) { ->
                         ComposeBuilder { composectx: ComposeContext ->
-                            Text(if (trimmed.isEmpty) "あなたへのおすすめ" else "検索結果")
+                            Text(if (trimmed.isEmpty) "ライブラリの曲" else "検索結果")
                                 .font(Font.system(size = 17.0, weight = Font.Weight.bold))
                                 .foregroundColor(Theme.accent).Compose(composectx)
                             Spacer().Compose(composectx)
@@ -356,13 +429,6 @@ internal class SearchView: View {
                         }
                     }
                     .padding(Edge.Set.top, 2.0).Compose(composectx)
-
-                    if (trimmed.isEmpty) {
-                        Text(LocalizedStringKey(stringLiteral = "検索・再生・保存の傾向から選択"))
-                            .font(Font.system(size = 10.0))
-                            .foregroundColor(Theme.tertiaryText)
-                            .padding(Edge.Set.top, -8.0).Compose(composectx)
-                    }
 
                     ForEach(results) { track ->
                         ComposeBuilder { composectx: ComposeContext ->
@@ -790,14 +856,17 @@ internal class SearchView: View {
             .padding(Edge.Set.vertical, 40.0)
         }
 
-    private constructor(player: PlayerModel, mode: Binding<SearchView.SearchMode>, query: String = "", savedIDs: Set<String> = setOf(), ytMode: SearchView.YouTubeSearchMode = SearchView.YouTubeSearchMode.normal, showForYou: Boolean = false, showDestinationDialog: Boolean = false, privatep: Nothing? = null) {
+    private constructor(player: PlayerModel, mode: Binding<SearchView.SearchMode>, localQuery: String = "", youtubeQuery: String = "", savedIDs: Set<String> = setOf(), ytMode: SearchView.YouTubeSearchMode = SearchView.YouTubeSearchMode.normal, showForYou: Boolean = false, showYouTubeSearch: Boolean = false, showMusicMenu: Boolean = false, musicPage: SearchView.MusicPage = SearchView.MusicPage.home, privatep: Nothing? = null) {
         this._player = skip.ui.Bindable(player)
         this._mode = mode
-        this._query = skip.ui.State(query)
+        this._localQuery = skip.ui.State(localQuery)
+        this._youtubeQuery = skip.ui.State(youtubeQuery)
         this._savedIDs = skip.ui.State(savedIDs.sref())
         this._ytMode = skip.ui.State(ytMode)
         this._showForYou = skip.ui.State(showForYou)
-        this._showDestinationDialog = skip.ui.State(showDestinationDialog)
+        this._showYouTubeSearch = skip.ui.State(showYouTubeSearch)
+        this._showMusicMenu = skip.ui.State(showMusicMenu)
+        this._musicPage = skip.ui.State(musicPage)
     }
 
     constructor(player: PlayerModel, mode: Binding<SearchView.SearchMode>): this(player = player, mode = mode, privatep = null) {

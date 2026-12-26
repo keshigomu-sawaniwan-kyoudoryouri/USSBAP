@@ -400,11 +400,14 @@ public struct AccountMix: Identifiable, Equatable, Sendable {
     public let subtitle: String
     public let thumbnailURL: String?
 
-    public init(id: String, title: String, subtitle: String, thumbnailURL: String?) {
+    public let fromHomeFeed: Bool
+
+    public init(id: String, title: String, subtitle: String, thumbnailURL: String?, fromHomeFeed: Bool = false) {
         self.id = id
         self.title = title
         self.subtitle = subtitle
         self.thumbnailURL = thumbnailURL
+        self.fromHomeFeed = fromHomeFeed
     }
 }
 

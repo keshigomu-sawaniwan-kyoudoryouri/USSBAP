@@ -1034,9 +1034,10 @@ object YouTube {
         home.accountMixes(limit)
     }
 
-    suspend fun accountSongMixes(): Result<List<AccountMix>> = runCatching {
+    suspend fun accountHomeFeed(): Result<List<AccountMix>> = runCatching {
         check(hasAccountSession()) { "YouTubeアカウントにログインしていません" }
-        home(maxContinuations = 3, authenticated = true).getOrThrow().sections
+        val page = home(maxContinuations = 3, authenticated = true).getOrThrow()
+        val songMixes = page.sections
             .filter { it.title.equals("Song mixes", ignoreCase = true) || it.title == "曲のミックス" }
             .flatMap { it.items }
             .mapNotNull { item ->
@@ -1053,10 +1054,11 @@ object YouTube {
                     else -> null
                 }
                 if (seed == null || !seed.matches(Regex("[A-Za-z0-9_-]{11}"))) return@mapNotNull null
-                AccountMix("RDAMVM$seed", item.title, "曲のミックス", item.thumbnail)
+                AccountMix("RDAMVM$seed", item.title, "曲のミックス", item.thumbnail, fromHomeFeed = true)
             }
             .distinctBy { it.playlistId }
             .take(20)
+        (songMixes + page.accountMixes()).distinctBy { it.playlistId }
     }
 
     /** Fetch every page of a Library tab endpoint (playlists / albums etc.). */

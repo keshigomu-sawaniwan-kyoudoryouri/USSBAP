@@ -19,8 +19,8 @@ android {
         applicationId = "com.jin.bitperfect"
         minSdk = 34
         targetSdk = 35
-        versionCode = 25
-        versionName = "1.8.5"
+        versionCode = 26
+        versionName = "1.8.6"
         ndk { abiFilters += "arm64-v8a" }
     }
 
