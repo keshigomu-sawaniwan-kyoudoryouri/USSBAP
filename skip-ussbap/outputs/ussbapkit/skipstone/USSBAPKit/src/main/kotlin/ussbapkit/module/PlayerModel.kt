@@ -802,6 +802,10 @@ class PlayerModel: ObservableObject {
         sharedPlayerBridge?.resumeOnSystemOutput()
     }
 
+    internal fun checkAppUpdate() {
+        sharedPlayerBridge?.checkAppUpdate()
+    }
+
     internal fun exportBackup() {
         sharedPlayerBridge?.exportBackup()
     }

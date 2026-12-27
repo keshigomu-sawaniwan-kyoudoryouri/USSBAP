@@ -791,7 +791,8 @@ internal class ForYouView: View, MutableStruct {
     }
 
     private fun openHomeItem(item: AccountMix) {
-        if (item.id.hasPrefix("video:") || item.id.hasPrefix("RDAMV")) {
+        val prefix = String(item.id.dropLast(11))
+        if (item.id.hasPrefix("video:") || prefix == "RDAMV" || prefix == "RDAMVM") {
             player.playAccountMix(item)
         } else {
             selectedMix = item
@@ -841,21 +842,7 @@ internal class ForYouView: View, MutableStruct {
                                                         .foregroundColor(Theme.accent).Compose(composectx)
                                                     ForEach(Array(player.accountPreview.enumerated()), id = { it.offset }) { (index, video) ->
                                                         ComposeBuilder { composectx: ComposeContext ->
-                                                            Button(action = { -> player.playAccountPreview(startingAt = index) }) { ->
-                                                                ComposeBuilder { composectx: ComposeContext ->
-                                                                    VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
-                                                                        ComposeBuilder { composectx: ComposeContext ->
-                                                                            Text(video.title).foregroundColor(Color.white).Compose(composectx)
-                                                                            Text(video.channel).foregroundColor(Theme.secondaryText).Compose(composectx)
-                                                                            ComposeResult.ok
-                                                                        }
-                                                                    }
-                                                                    .frame(maxWidth = Double.infinity, alignment = Alignment.leading)
-                                                                    .padding(Edge.Set.vertical, 7.0).Compose(composectx)
-                                                                    ComposeResult.ok
-                                                                }
-                                                            }
-                                                            .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+                                                            YouTubeCollectionTrackRow(video = video, player = player) { -> player.playAccountPreview(startingAt = index) }.Compose(composectx)
                                                             ComposeResult.ok
                                                         }
                                                     }.Compose(composectx)
@@ -1180,4 +1167,170 @@ internal class ForYouView: View, MutableStruct {
     override var supdate: ((Any) -> Unit)? = null
     override var smutatingcount = 0
     override fun scopy(): MutableStruct = ForYouView(this as MutableStruct)
+}
+
+
+/// Shared by home shelves and search results that open a YouTube collection.
+internal class YouTubeCollectionTrackRow: View {
+    internal val video: YouTubeVideo
+    internal var player: PlayerModel
+        get() = _player.wrappedValue
+        set(newValue) {
+            _player.wrappedValue = newValue
+        }
+    internal var _player: skip.ui.Bindable<PlayerModel>
+    internal val onPlay: () -> Unit
+    private var choosingPlaylist: Boolean
+        get() = _choosingPlaylist.wrappedValue
+        set(newValue) {
+            _choosingPlaylist.wrappedValue = newValue
+        }
+    private var _choosingPlaylist: skip.ui.State<Boolean>
+
+    override fun body(): View {
+        return ComposeBuilder { composectx: ComposeContext ->
+            HStack(spacing = 10.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    Button(action = onPlay) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            HStack(spacing = 10.0) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    val matchtarget_8 = video.thumbnailURL
+                                    if (matchtarget_8 != null) {
+                                        val source = matchtarget_8
+                                        val matchtarget_9 = (try { URL(string = source) } catch (_: NullReturnException) { null })
+                                        if (matchtarget_9 != null) {
+                                            val url = matchtarget_9
+                                            AsyncImage(url = url, scale = 1.0, content = { image ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    image.resizable().aspectRatio(contentMode = ContentMode.fill).Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
+                                            }, placeholder = { ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    artworkPlaceholder.Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
+                                            })
+                                            .frame(width = 46.0, height = 46.0)
+                                            .clipShape(RoundedRectangle(cornerRadius = 6.0)).Compose(composectx)
+                                        } else {
+                                            artworkPlaceholder.frame(width = 46.0, height = 46.0).Compose(composectx)
+                                        }
+                                    } else {
+                                        artworkPlaceholder.frame(width = 46.0, height = 46.0).Compose(composectx)
+                                    }
+                                    VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Text(video.title).foregroundColor(Color.white).lineLimit(2)
+                                                .font(Font.system(size = 13.0, weight = Font.Weight.semibold)).Compose(composectx)
+                                            Text(video.channel).foregroundColor(Theme.secondaryText).lineLimit(1)
+                                                .font(Font.system(size = 11.0)).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }.Compose(composectx)
+                                    Spacer(minLength = 0.0).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }
+                            .frame(maxWidth = Double.infinity, alignment = Alignment.leading).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+
+                    Menu(content = { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            Button(LocalizedStringKey(stringLiteral = "単曲で再生")) { -> player.streamYouTube(video) }.Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "次に再生")) { -> player.queueYouTube(video, next = true) }.Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "キューの最後に追加")) { -> player.queueYouTube(video, next = false) }.Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "プレイリストに追加")) { ->
+                                player.reloadPlaylists()
+                                choosingPlaylist = true
+                            }.Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "ダウンロード")) { -> player.downloadYouTube(video, autoplay = false) }.Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }, label = { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            Image(systemName = "line.3.horizontal")
+                                .foregroundColor(Theme.accent).frame(width = 44.0, height = 44.0).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    })
+                    .accessibilityLabel(LocalizedStringKey(stringLiteral = "曲の操作")).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .padding(Edge.Set.vertical, 4.0)
+            .sheet(isPresented = Binding({ _choosingPlaylist.wrappedValue }, { it -> _choosingPlaylist.wrappedValue = it })) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    VStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            DeckSectionTitle(text = "プレイリストに追加").Compose(composectx)
+                            if (player.playlists.isEmpty) {
+                                Text(LocalizedStringKey(stringLiteral = "プレイリストがありません")).foregroundColor(Theme.secondaryText).Compose(composectx)
+                            }
+                            ScrollView { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    LazyVStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            ForEach(player.playlists) { playlist ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    Button(playlist.name) { ->
+                                                        player.saveYouTubeToPlaylist(video, playlist = playlist)
+                                                        choosingPlaylist = false
+                                                    }
+                                                    .foregroundColor(Color.white).Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
+                                            }.Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }.Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                            Button(LocalizedStringKey(stringLiteral = "閉じる")) { -> choosingPlaylist = false }.foregroundColor(Theme.accent).Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .padding(16.0)
+                    .frame(maxWidth = Double.infinity, maxHeight = Double.infinity, alignment = Alignment.topLeading)
+                    .background(Theme.background).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }.Compose(composectx)
+        }
+    }
+
+    @Composable
+    @Suppress("UNCHECKED_CAST")
+    override fun Evaluate(context: ComposeContext, options: Int): kotlin.collections.List<Renderable> {
+        val rememberedchoosingPlaylist by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_choosingPlaylist) }
+        _choosingPlaylist = rememberedchoosingPlaylist
+
+        return super.Evaluate(context, options)
+    }
+
+    private val artworkPlaceholder: View
+        get() {
+            return ZStack { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    RoundedRectangle(cornerRadius = 6.0).fill(Theme.cardElevated).Compose(composectx)
+                    Image(systemName = "music.note").foregroundColor(Theme.secondaryText).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+        }
+
+    private constructor(video: YouTubeVideo, player: PlayerModel, onPlay: () -> Unit, choosingPlaylist: Boolean = false, privatep: Nothing? = null) {
+        this.video = video
+        this._player = skip.ui.Bindable(player)
+        this.onPlay = onPlay
+        this._choosingPlaylist = skip.ui.State(choosingPlaylist)
+    }
+
+    constructor(video: YouTubeVideo, player: PlayerModel, onPlay: () -> Unit): this(video = video, player = player, onPlay = onPlay, privatep = null) {
+    }
 }

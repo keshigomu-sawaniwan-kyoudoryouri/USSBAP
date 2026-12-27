@@ -5,57 +5,89 @@ struct HomeView: View {
     var openLibrary: () -> Void
     var openStream: () -> Void
 
-    private var isStreaming: Bool {
-        player.current?.isStreaming == true
-    }
-
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 8) {
-                DeckSectionTitle(text: "SIGNAL // DECK")
-                SignalDeckCard(player: player)
-
-                NowPlayingCard(player: player)
-
-                DeckSectionTitle(text: "SOURCE")
-                    .padding(.top, 0)
+            LazyVStack(alignment: .leading, spacing: 16) {
+                if player.current != nil {
+                    NowPlayingCard(player: player)
+                }
 
                 HStack(spacing: 10) {
-                    sourcePill(title: "STREAM", active: isStreaming) {
-                        openStream()
-                    }
-                    sourcePill(title: "LIBRARY", active: !isStreaming) {
-                        openLibrary()
+                    shortcut("ライブラリ", icon: "music.note.list", action: openLibrary)
+                    shortcut("YouTube Music", icon: "play.rectangle", action: openStream)
+                }
+
+                if player.library.isEmpty && !player.isLoadingLibrary {
+                    ShellCard {
+                        Text("端末の曲を追加")
+                            .font(.system(size: 16, weight: .bold)).foregroundColor(.white)
+                        Text("音楽フォルダを選ぶと、曲をライブラリから開けます。")
+                            .font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                            .padding(.vertical, 6)
+                        Button("音楽フォルダを選ぶ") { player.requestAddMusic() }
+                            .foregroundColor(Theme.accent)
                     }
                 }
 
-                Text("STREAM は検索タブの YouTube、LIBRARY はローカルの音源を開きます。")
-                    .font(.system(size: 10))
-                    .foregroundColor(Theme.tertiaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !player.recentTracks.isEmpty {
+                    DeckSectionTitle(text: "最近再生した曲")
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 12) {
+                            ForEach(Array(player.recentTracks.prefix(12))) { track in
+                                Button(action: { player.select(track) }) {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        ArtworkView(track: track, size: 104, corner: 8)
+                                        Text(track.title)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundColor(.white)
+                                            .lineLimit(2)
+                                        Text(track.artist)
+                                            .font(.system(size: 10))
+                                            .foregroundColor(Theme.secondaryText)
+                                            .lineLimit(1)
+                                    }
+                                    .frame(width: 104, alignment: .leading)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
+                DisclosureGroup {
+                    SignalDeckCard(player: player).padding(.top, 8)
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("オーディオ出力")
+                            .font(.system(size: 14, weight: .semibold)).foregroundColor(.white)
+                        Text("\(player.outputDetail) · \(player.activeRouteText)")
+                            .font(.system(size: 11)).foregroundColor(Theme.secondaryText)
+                            .lineLimit(2)
+                    }
+                }
+                .tint(Theme.accent)
             }
             .padding(.horizontal, 14)
-            .padding(.top, 0)
-            .padding(.bottom, 10)
-            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 6)
+            .padding(.bottom, 16)
         }
+        .onAppear { player.reloadRecent() }
     }
 
-    private func sourcePill(title: String, active: Bool, action: @escaping () -> Void) -> some View {
-        // ZStack composition: Text.frame(...).background(Capsule) does not
-        // render the capsule in SkipUI's Compose backend, while shapes filled
-        // inside a ZStack do.
-        ZStack {
-            Capsule().fill(Theme.accent.opacity(active ? 1.0 : 0.55))
-            Text(title)
-                .font(.system(size: 15, weight: .bold))
-                .foregroundColor(Color.black.opacity(active ? 0.92 : 0.55))
+    private func shortcut(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon).foregroundColor(Theme.accent)
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold)).foregroundColor(.white)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.cardElevated))
         }
-        .frame(height: 46)
-        .frame(maxWidth: .infinity)
-        .onTapGesture { _ in action() }
+        .buttonStyle(.plain)
     }
-
 }
 
 // MARK: - Signal deck
@@ -93,8 +125,8 @@ struct SignalDeckCard: View {
                     .padding(.vertical, 9)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(player.outputTitle)
-                        .font(.system(size: 24, weight: .bold))
+                    Text(player.outputDetail)
+                        .font(.system(size: 19, weight: .bold))
                         .foregroundColor(.white)
                     FieldLabel(text: "OUTPUT")
                     HStack(spacing: 8) {
@@ -120,8 +152,7 @@ struct SignalDeckCard: View {
                             valueColor: player.aiRestorationStatus == .active ? Theme.warn : .white)
                     InfoRow(label: "EQUALIZER", value: player.eqStatusLabel,
                             valueColor: player.eqApplied ? Theme.warn : .white)
-                    InfoRow(label: "AUDIO ENGINE",
-                            value: player.usesPlayerItemPlayback ? "AVPLAYER" : (player.eqApplied ? "EQ" : "DIRECT"))
+                    InfoRow(label: "出力経路", value: player.activeRouteText)
                     InfoRow(label: "VOLUME", value: "SYSTEM")
                 }
             } else {
@@ -151,8 +182,8 @@ struct SignalDeckCard: View {
                     .padding(.vertical, 9)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(player.outputTitle)
-                        .font(.system(size: 24, weight: .bold))
+                    Text(player.outputDetail)
+                        .font(.system(size: 19, weight: .bold))
                         .foregroundColor(.white)
                     FieldLabel(text: "OUTPUT")
                     Text(player.outputRateText)
@@ -209,20 +240,23 @@ struct NowPlayingCard: View {
     var body: some View {
         ShellCard {
             if let track = player.current {
-                FieldLabel(text: "NOW PLAYING")
-
-                Text(track.title)
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundColor(.white)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.7)
-                    .padding(.top, 8)
-
-                Text(track.artist)
-                    .font(.system(size: 15))
-                    .foregroundColor(Theme.secondaryText)
-                    .lineLimit(1)
-                    .padding(.top, 1)
+                Button(action: { player.showNowPlaying = true }) {
+                    HStack(spacing: 12) {
+                        ArtworkView(track: track, size: 60, corner: 8)
+                        VStack(alignment: .leading, spacing: 4) {
+                            FieldLabel(text: "再生中")
+                            Text(track.title)
+                                .font(.system(size: 18, weight: .bold)).foregroundColor(.white)
+                                .lineLimit(2)
+                            Text(track.artist)
+                                .font(.system(size: 12)).foregroundColor(Theme.secondaryText)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right").foregroundColor(Theme.accent)
+                    }
+                }
+                .buttonStyle(.plain)
 
                 Rectangle()
                     .fill(Theme.hairline)

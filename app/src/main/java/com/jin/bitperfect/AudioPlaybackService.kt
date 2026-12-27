@@ -113,6 +113,7 @@ class AudioPlaybackService : MediaSessionService() {
     private var highResAnalyzerSession = 0L
     /** Auto-retry budget per YT_STREAM media item, reset on item transition. */
     private val ytRetryAttempts = mutableMapOf<String, Int>()
+    private var retryMediaItem: MediaItem? = null
     private lateinit var systemAudioManager: AudioManager
     @Volatile private var resumeAfterTransientFocusLoss = false
     private val usbReceiver = object : BroadcastReceiver() {
@@ -206,7 +207,11 @@ class AudioPlaybackService : MediaSessionService() {
         val resolvingDataSource = ResolvingDataSource.Factory(routingDataSource) { dataSpec ->
             if (dataSpec.uri.scheme == "ytstream") {
                 val videoId = dataSpec.uri.lastPathSegment ?: dataSpec.uri.host.orEmpty()
-                val result = YtStreamHelper.resolveBlocking(videoId)
+                val result = try {
+                    YtStreamHelper.resolveBlocking(videoId)
+                } catch (error: IllegalStateException) {
+                    throw java.io.IOException("YouTubeの音声を取得できませんでした", error)
+                }
                 val url = result.audioUrl
                     .ifEmpty { result.muxedUrl }
                     .ifEmpty { result.videoUrl }
@@ -430,7 +435,10 @@ class AudioPlaybackService : MediaSessionService() {
 
     private fun configurePlaybackItem(m: MediaItem?, startPositionMs: Long = 0L) {
         stopHighResAnalyzer()
-        ytRetryAttempts.clear()
+        if (m != retryMediaItem) {
+            ytRetryAttempts.clear()
+            retryMediaItem = m
+        }
         if (m == null) {
             DauControl.streamingActive.set(false)
             streamingDsp.setStreaming(false)
@@ -605,42 +613,39 @@ class AudioPlaybackService : MediaSessionService() {
                     return
                 }
                 AppLogger.e("PLAYER", "Playback error ${error.errorCodeName}: ${error.message}", error)
-                mainHandler.post {
-                    val cause = error.cause?.let { " / ${it.javaClass.simpleName}: ${it.message}" }.orEmpty()
-                    android.widget.Toast.makeText(
-                        this@AudioPlaybackService,
-                        "ERR ${error.errorCodeName}: ${error.message}$cause",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
-                    AppLogger.e("PLAYER", "Playback cause: ${error.cause?.stackTraceToString()}", error.cause)
-                }
-                val item = p.currentMediaItem ?: return
-                if (item.mediaId != "YT_STREAM") return
-                val source = item.mediaMetadata.extras?.getString("source_url") ?: return
-                val videoId = YtUrlParser.parse(source).videoId
-                if (videoId.isNotEmpty()) StreamUrlCache.remove(this@AudioPlaybackService, videoId)
-                // Auto-retry: a resolved CDN URL can be revoked within seconds
-                // (SABR/PO-token enforcement) and surfaces as an HTTP 403. The
-                // ytstream URI re-resolves a fresh URL on every open, so a
-                // bounded prepare+play cycle transparently recovers.
-                val ioError = error.errorCode in intArrayOf(
-                    PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
-                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
-                )
-                if (ioError) {
-                    val attempts = (ytRetryAttempts[item.mediaId] ?: 0) + 1
-                    if (attempts <= 2) {
-                        ytRetryAttempts[item.mediaId] = attempts
-                        val resumeMs = p.currentPosition
-                        AppLogger.i("PLAYER", "YT auto-retry #$attempts videoId=$videoId resume=${resumeMs}ms")
-                        mainHandler.post {
-                            p.seekTo(p.currentMediaItemIndex, resumeMs)
-                            p.prepare()
-                            p.play()
+                if (current?.mediaId == "YT_STREAM") {
+                    val videoId = current.localConfiguration?.uri?.lastPathSegment.orEmpty()
+                    if (videoId.isNotEmpty()) {
+                        val retryable = error.errorCode in intArrayOf(
+                            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                        )
+                        val attempts = ytRetryAttempts[videoId] ?: 0
+                        if (retryable && p.playWhenReady && attempts < 1) {
+                            ytRetryAttempts[videoId] = attempts + 1
+                            StreamUrlCache.remove(this@AudioPlaybackService, videoId)
+                            val index = p.currentMediaItemIndex
+                            val position = p.currentPosition
+                            mainHandler.post {
+                                if (p.currentMediaItem == current && p.currentMediaItemIndex == index &&
+                                    p.playWhenReady && p.playerError === error
+                                ) {
+                                    p.seekTo(index, position)
+                                    p.prepare()
+                                }
+                            }
+                            return
                         }
                     }
+                }
+                mainHandler.post {
+                    val message = if (current?.mediaId == "YT_STREAM") {
+                        "この動画の音声を再生できませんでした。もう一度お試しください。"
+                    } else error.message ?: "再生できませんでした"
+                    android.widget.Toast.makeText(this@AudioPlaybackService, message,
+                        android.widget.Toast.LENGTH_LONG).show()
                 }
             }
         })

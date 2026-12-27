@@ -105,6 +105,7 @@ open class PlayerBridge {
     open fun pinPlaylist(id: String, name: String) = Unit
     open fun saveSmartSnapshot(name: String, tracks: Array<Track>) = Unit
     open fun editPlaylistTracks(tracks: Array<Track>, sourceID: String, targetID: String?, move: Boolean) = Unit
+    open fun checkAppUpdate() = Unit
     open fun exportBackup() = Unit
     open fun importBackup() = Unit
     open fun playAccountPreview(startingAt: Int) = Unit

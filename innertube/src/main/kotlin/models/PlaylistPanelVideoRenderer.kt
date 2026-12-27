@@ -12,9 +12,9 @@ data class PlaylistPanelVideoRenderer(
     val badges: List<Badges>?,
     val videoId: String?,
     val playlistSetVideoId: String?,
-    val selected: Boolean,
-    val thumbnail: Thumbnails,
+    val selected: Boolean = false,
+    val thumbnail: Thumbnails? = null,
     val unplayableText: Runs?,
     val menu: Menu?,
-    val navigationEndpoint: NavigationEndpoint,
+    val navigationEndpoint: NavigationEndpoint? = null,
 )

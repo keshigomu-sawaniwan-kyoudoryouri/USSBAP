@@ -47,6 +47,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
@@ -70,6 +72,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
 
         /** Set by MainActivity to open the SAF folder picker for 音乐を追加. */
         @Volatile var folderPickerHandler: (() -> Unit)? = null
+        var checkUpdatesHandler: (() -> Unit)? = null
         var exportBackupHandler: (() -> Unit)? = null
         var importBackupHandler: (() -> Unit)? = null
     }
@@ -229,7 +232,10 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     }
 
     private val playerListener = object : Player.Listener {
-        override fun onIsPlayingChanged(isPlaying: Boolean) { pushPlayerState() }
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) startRelatedWhenPlaying()
+            pushPlayerState()
+        }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             pushPlayerState(force = true)
             mainHandler.post { pushOutputInfo() }
@@ -245,6 +251,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         if (positionTicker != null) return
         val runnable = object : Runnable {
             override fun run() {
+                startRelatedWhenPlaying()
                 pushPlayerState()
                 mainHandler.postDelayed(this, 500)
             }
@@ -741,7 +748,10 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         // YouTube streams played without a context keep the fast
         // single-stream path (search results, decks, etc.).
         if (item.format == "YT_STREAM" && requested.size < 2) {
-            playStreamUrl(item.contentUri.toString())
+            if (!autoplay) return
+            val id = item.videoIdOrNull() ?: return
+            startSingleYouTube(YouTubeVideo(id, item.title, item.artist,
+                (item.duration / 1000).toInt(), item.albumArtUri?.toString()))
             return
         }
         // Play within a full context queue so that next/previous and
@@ -771,6 +781,105 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         }
     }
 
+    private data class PendingRadio(val player: MediaController, val generation: Long, val seed: String, val mix: String?)
+    private var pendingRadio: PendingRadio? = null
+    private var singleRadioJob: Job? = null
+    private var singlePlaybackGeneration = 0L
+
+    private suspend fun fetchMixEntries(seed: String, playlistId: String): List<SongItem> =
+        suspendCancellableCoroutine { continuation ->
+            YtStreamHelper.fetchMix(seed, playlistId, onSuccess = { response ->
+                continuation.resume(response.entries.map { entry ->
+                    SongItem(
+                        id = entry.videoId,
+                        title = entry.title,
+                        artists = listOf(com.jin.bitperfect.innertube.models.Artist(entry.artist, null)),
+                        album = null,
+                        duration = entry.durationSeconds.takeIf { it > 0 }?.toInt(),
+                        thumbnail = entry.thumbnailUrl,
+                        explicit = false,
+                    )
+                })
+            }, onError = { continuation.resume(emptyList()) })
+        }
+
+    private suspend fun findRadio(seedId: String, preferredMix: String? = null): List<SongItem> {
+        val playlistIds = listOfNotNull(preferredMix, "RDAMVM$seedId", "RDAMV$seedId").distinct() + listOf<String?>(null)
+        for (playlistId in playlistIds) {
+            val endpoint = com.jin.bitperfect.innertube.models.WatchEndpoint(videoId = seedId, playlistId = playlistId)
+            val related = YouTube.next(endpoint).getOrNull()?.items.orEmpty().filterIsInstance<SongItem>()
+                .filter { it.id != seedId && it.id.length == 11 }.distinctBy { it.id }
+            if (related.isNotEmpty()) return related
+        }
+        return fetchMixEntries(seedId, preferredMix ?: "RDAMVM$seedId")
+            .filter { it.id != seedId }.distinctBy { it.id }
+    }
+
+    private fun startRelatedWhenPlaying() {
+        val request = pendingRadio ?: return
+        val c = controller ?: return
+        if (c !== request.player || !isSingleGeneration(c, request.generation) || c.mediaItemCount != 1) {
+            pendingRadio = null
+            return
+        }
+        if (!c.isPlaying || c.playbackState != Player.STATE_READY) return
+        pendingRadio = null
+        val item = c.currentMediaItem
+        val title = item?.mediaMetadata?.title?.toString().orEmpty()
+        val artist = item?.mediaMetadata?.artist?.toString().orEmpty()
+        val artwork = item?.mediaMetadata?.artworkUri?.toString().orEmpty()
+        val url = "https://www.youtube.com/watch?v=${request.seed}"
+        StreamHistoryStore.add(context, StreamHistoryStore.Entry(url, title, artist, artwork))
+        SearchRecommendationStore.recordPlay(context, title, artist)
+        singleRadioJob?.cancel()
+        singleRadioJob = accountScope.launch {
+            val related = findRadio(request.seed, request.mix).mapNotNull(::accountSongToMusicItem).take(20)
+            withContext(Dispatchers.Main) {
+                if (related.isEmpty() || c !== controller || !isSingleGeneration(c, request.generation)) return@withContext
+                val seen = (0 until c.mediaItemCount).mapNotNull {
+                    c.getMediaItemAt(it).localConfiguration?.uri?.takeIf { uri -> uri.scheme == "ytstream" }
+                        ?.lastPathSegment
+                }.toMutableSet()
+                val additions = related.filter { seen.add(it.videoIdOrNull().orEmpty()) }
+                if (additions.isEmpty()) return@withContext
+                additions.forEach { register(it) }
+                val nextIndex = c.mediaItemCount
+                val resumeAtNext = c.playbackState == Player.STATE_ENDED && c.playWhenReady
+                c.addMediaItems(additions.map(::buildQueuedStreamMediaItem))
+                if (resumeAtNext) {
+                    c.seekTo(nextIndex, 0)
+                    c.prepare()
+                    c.play()
+                }
+            }
+        }
+    }
+
+    private fun startSingleYouTube(video: YouTubeVideo, preferredMix: String? = null) {
+        val c = controller ?: return
+        val song = queuedYouTubeItem(video) ?: return
+        register(song)
+        playSingleMediaItem(c, buildQueuedStreamMediaItem(song), video.id, preferredMix)
+    }
+
+    private fun isSingleGeneration(c: MediaController, generation: Long): Boolean =
+        c.currentMediaItem?.mediaMetadata?.extras?.getLong("single_playback_generation") == generation
+
+    private fun playSingleMediaItem(c: MediaController, base: MediaItem, seed: String, preferredMix: String? = null) {
+        val generation = ++singlePlaybackGeneration
+        val metadata = base.mediaMetadata.buildUpon().setExtras(Bundle(base.mediaMetadata.extras ?: Bundle()).apply {
+            putLong("single_playback_generation", generation)
+        }).build()
+        val item = base.buildUpon().setMediaMetadata(metadata).build()
+        currentContextSongs = emptyList()
+        pendingRadio = null
+        singleRadioJob?.cancel()
+        c.setMediaItem(item)
+        pendingRadio = PendingRadio(c, generation, seed, preferredMix)
+        c.prepare()
+        c.play()
+    }
+
     private var autoplayJob: Job? = null
     private var autoplayAttemptedQueue: List<MediaItem>? = null
 
@@ -785,7 +894,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         val c = controller ?: return
         val prefs = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("autoplay_related", false) || !c.playWhenReady ||
-            c.repeatMode != Player.REPEAT_MODE_OFF || autoplayJob?.isActive == true
+            c.repeatMode != Player.REPEAT_MODE_OFF || autoplayJob?.isActive == true || singleRadioJob?.isActive == true
         ) return
         val seedId = c.currentMediaItem?.localConfiguration?.uri
             ?.takeIf { it.scheme == "ytstream" }?.lastPathSegment ?: return
@@ -1048,7 +1157,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     }
 
     override fun streamYouTube(video: YouTubeVideo) {
-        playStreamUrl("https://www.youtube.com/watch?v=${video.id}")
+        startSingleYouTube(video)
     }
 
     // MARK: Recommendations
@@ -1340,7 +1449,21 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         }
     }
 
+    private fun songMixSeed(playlistId: String): String? {
+        if (playlistId.length < 11) return null
+        val prefix = playlistId.dropLast(11)
+        if (prefix != "RDAMVM" && prefix != "RDAMV") return null
+        return playlistId.takeLast(11).takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }
+    }
+
     override fun playAccountMix(mix: AccountMix) {
+        val videoId = if (mix.id.startsWith("video:")) mix.id.removePrefix("video:") else songMixSeed(mix.id)
+        if (videoId?.matches(Regex("[A-Za-z0-9_-]{11}")) == true) {
+            startSingleYouTube(YouTubeVideo(videoId, mix.title, mix.subtitle, 0, mix.thumbnailURL),
+                mix.id.takeIf { it.startsWith("RDAMV") })
+            PlayerModel.shared.didUpdateAccountContent(null, null)
+            return
+        }
         playAccountContent(emptyMessage = "「${mix.title}」の曲を取得できませんでした") {
             resolveAccountMix(mix)
         }
@@ -1353,23 +1476,24 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                 .getOrThrow()
         }
 
-        val seedId = if (mix.id.startsWith("RDAMVM")) mix.id.removePrefix("RDAMVM") else mix.id.removePrefix("RDAMV")
-        if (mix.id.startsWith("RDAMV") && seedId.length == 11) {
-            val radio = YouTube.next(com.jin.bitperfect.innertube.models.WatchEndpoint(
-                videoId = seedId, playlistId = mix.id,
-            )).getOrNull()?.items?.filterIsInstance<SongItem>().orEmpty()
-            val seed = radio.firstOrNull { it.id == seedId }
-                ?: YouTube.queue(videoIds = listOf(seedId), authenticated = authenticated)
-                    .getOrThrow().firstOrNull { it.id == seedId }
-                ?: error("選んだ曲を取得できませんでした")
-            return (listOf(seed) + radio).distinctBy { it.id }
+        val seedId = songMixSeed(mix.id)
+        if (seedId != null) {
+            val radio = findRadio(seedId, mix.id)
+            val seed = YouTube.queue(videoIds = listOf(seedId), authenticated = authenticated)
+                .getOrNull()?.firstOrNull { it.id == seedId }
+            return (listOfNotNull(seed) + radio).distinctBy { it.id }
         }
         val queued = YouTube.queue(playlistId = mix.id, authenticated = authenticated).getOrNull().orEmpty()
         return if (queued.isNotEmpty()) {
             queued
         } else {
             val playlistSongs = YouTube.playlist(mix.id).getOrNull()?.songs.orEmpty()
-            if (playlistSongs.isNotEmpty()) playlistSongs else YouTube.albumSongs(mix.id).getOrThrow()
+            if (playlistSongs.isNotEmpty()) return playlistSongs
+            val mixSongs = YouTube.next(com.jin.bitperfect.innertube.models.WatchEndpoint(playlistId = mix.id))
+                .getOrNull()?.items.orEmpty().filterIsInstance<SongItem>()
+            if (mixSongs.isNotEmpty()) return mixSongs
+            if (mix.id.startsWith("RD")) return fetchMixEntries("", mix.id)
+            YouTube.albumSongs(mix.id).getOrThrow()
         }
     }
 
@@ -1490,6 +1614,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         val videoId = song.id.takeIf { it.length == 11 } ?: return null
         val artist = song.artists.joinToString(", ") { it.name }.ifBlank { "Unknown Artist" }
         val thumb = song.thumbnail.takeIf { it.isNotBlank() }?.toUri()
+            ?: "https://i.ytimg.com/vi/$videoId/mqdefault.jpg".toUri()
         return MusicItem(
             id = videoId.hashCode().toLong(),
             title = song.title.ifBlank { videoId },
@@ -1550,11 +1675,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         val c = controller ?: return
         YtStreamHelper.fetchAndPlay(url = url, onSuccess = { result ->
             mainHandler.post {
-                c.setMediaItem(buildStreamMediaItem(result, url))
-                currentContextSongs = emptyList()
-                c.prepare(); c.play()
-                StreamHistoryStore.add(context, StreamHistoryStore.Entry(url, result.title, result.uploader, result.thumbnailUrl))
-                SearchRecommendationStore.recordPlay(context, result.title, result.uploader)
+                playSingleMediaItem(c, buildStreamMediaItem(result, url), result.videoId)
                 val videoId = result.videoId.ifEmpty { YtUrlParser.parse(url).videoId }
         // YouTube reports the audio sample rate of the selected format in
         // the player response; use it so the verdict chip has a real source.
@@ -2013,6 +2134,8 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     }
 
     override fun resumeOnSystemOutput() { UsbOutputPreferences.resumeOnSystemOutput?.invoke() }
+
+    override fun checkAppUpdate() { checkUpdatesHandler?.invoke() }
 
     override fun exportBackup() { exportBackupHandler?.invoke() }
     override fun importBackup() { importBackupHandler?.invoke() }

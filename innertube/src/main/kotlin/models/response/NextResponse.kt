@@ -8,7 +8,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class NextResponse(
-    val contents: Contents,
+    val contents: Contents? = null,
     val continuationContents: ContinuationContents?,
     val currentVideoEndpoint: NavigationEndpoint?,
 ) {

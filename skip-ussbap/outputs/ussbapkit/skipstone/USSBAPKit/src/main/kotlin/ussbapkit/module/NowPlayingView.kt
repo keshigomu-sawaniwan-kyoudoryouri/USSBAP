@@ -826,6 +826,14 @@ internal class UpNextPanel: View {
         val isCurrent = index == player.queueCurrentIndex
         return HStack(spacing = 10.0) { ->
             ComposeBuilder { composectx: ComposeContext ->
+                if (index > player.queueCurrentIndex) {
+                    ComposeView { _ ->
+                        QueueReorderHandle { distance -> moveQueueRow(index, distance = distance) }
+                    }
+                    .frame(width = 44.0, height = 44.0).Compose(composectx)
+                } else {
+                    Color.clear.frame(width = 44.0, height = 1.0).Compose(composectx)
+                }
                 Button(action = { -> player.jumpToQueueItem(at = index) }) { ->
                     ComposeBuilder { composectx: ComposeContext ->
                         HStack(spacing = 12.0) { ->
@@ -854,15 +862,6 @@ internal class UpNextPanel: View {
                 }
                 .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
                 if (index > player.queueCurrentIndex) {
-                    Image(systemName = "line.3.horizontal")
-                        .foregroundColor(Theme.secondaryText)
-                        .frame(width = 28.0, height = 44.0)
-                        .accessibilityLabel(LocalizedStringKey(stringLiteral = "ドラッグで並べ替え"))
-                        .gesture(DragGesture(minimumDistance = 12.0).onEnded { value ->
-                            val rows = Int((value.translation.height / 60).rounded())
-                            val destination = min(max(index + rows, player.queueCurrentIndex + 1), player.queueIndices.last ?: index)
-                            player.moveQueueItem(from = index, to = destination)
-                        }).Compose(composectx)
                     Menu(content = { ->
                         ComposeBuilder { composectx: ComposeContext ->
                             if (index > player.queueCurrentIndex + 1) {
@@ -891,6 +890,17 @@ internal class UpNextPanel: View {
         }
         .padding(Edge.Set.horizontal, 16.0)
         .frame(height = 60.0)
+    }
+
+    private fun moveQueueRow(index: Int, distance: Double) {
+        val upcoming = player.queueIndices.filter { it -> it > player.queueCurrentIndex }
+        val row_0 = upcoming.firstIndex(of = index)
+        if ((row_0 == null) || upcoming.isEmpty) {
+            return
+        }
+        val offset = Int((distance / 61.0).rounded())
+        val destination = min(max(row_0 + offset, 0), upcoming.count - 1)
+        player.moveQueueItem(from = index, to = upcoming[destination])
     }
 
     private fun lyricsView(): View {

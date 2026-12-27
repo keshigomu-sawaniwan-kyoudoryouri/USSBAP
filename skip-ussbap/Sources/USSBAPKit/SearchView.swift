@@ -409,8 +409,9 @@ struct SearchView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             ForEach(Array(player.accountPreview.enumerated()), id: \.offset) { index, track in
-                                Button(track.title) { player.playAccountPreview(startingAt: index) }
-                                    .foregroundColor(.white)
+                                YouTubeCollectionTrackRow(video: track, player: player) {
+                                    player.playAccountPreview(startingAt: index)
+                                }
                             }
                         }
                     }

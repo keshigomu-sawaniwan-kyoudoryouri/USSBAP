@@ -23,9 +23,12 @@ data class NextResult(
 
 object NextPage {
     fun fromPlaylistPanelVideoRenderer(renderer: PlaylistPanelVideoRenderer): SongItem? {
-        val longByLineRuns = renderer.longBylineText?.runs?.splitBySeparator() ?: return null
+        if (renderer.unplayableText != null) return null
+        val id = renderer.videoId ?: renderer.navigationEndpoint?.watchEndpoint?.videoId ?: return null
+        val byline = renderer.longBylineText ?: renderer.shortBylineText
+        val longByLineRuns = byline?.runs?.splitBySeparator().orEmpty()
         return SongItem(
-            id = renderer.videoId ?: return null,
+            id = id,
             title =
                 renderer.title
                     ?.runs
@@ -37,7 +40,7 @@ object NextPage {
                         name = it.text,
                         id = it.navigationEndpoint?.browseEndpoint?.browseId,
                     )
-                } ?: return null,
+                }.orEmpty(),
             album =
                 longByLineRuns
                     .getOrNull(1)
@@ -55,11 +58,11 @@ object NextPage {
                     ?.runs
                     ?.firstOrNull()
                     ?.text
-                    ?.parseTime() ?: return null,
+                    ?.parseTime(),
             thumbnail =
-                renderer.thumbnail.thumbnails
-                    .lastOrNull()
-                    ?.url ?: return null,
+                renderer.thumbnail?.thumbnails
+                    ?.lastOrNull()
+                    ?.url ?: "https://i.ytimg.com/vi/$id/mqdefault.jpg",
             explicit =
                 renderer.badges?.find {
                     it.musicInlineBadgeRenderer?.icon?.iconType == "MUSIC_EXPLICIT_BADGE"

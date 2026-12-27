@@ -132,6 +132,7 @@ open class PlayerBridge {
     open func pinPlaylist(_ id: String, name: String) {}
     open func saveSmartSnapshot(_ name: String, tracks: [Track]) {}
     open func editPlaylistTracks(_ tracks: [Track], sourceID: String, targetID: String?, move: Bool) {}
+    open func checkAppUpdate() {}
     open func exportBackup() {}
     open func importBackup() {}
     open func playAccountPreview(startingAt index: Int) {}

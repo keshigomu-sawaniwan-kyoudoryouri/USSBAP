@@ -252,11 +252,13 @@ object YtStreamHelper {
             }
         }
         val validatedSuccess: (YtAudioResult) -> Unit = { result ->
-            val probe = result.audioUrl
-                .ifEmpty { result.muxedUrl }
-                .ifEmpty { result.videoUrl }
-            if (probe.isNotEmpty() && isUrlPlayable(probe)) cachedSuccess(result)
-            else finishError("Resolved stream was rejected by the server")
+            val playable = listOf(result.audioUrl, result.muxedUrl, result.videoUrl)
+                .filter { it.isNotBlank() }.distinct().firstOrNull(::isUrlPlayable)
+            if (playable != null) {
+                cachedSuccess(result.copy(audioUrl = playable))
+            } else {
+                finishError("再生可能な音声ストリームを取得できませんでした")
+            }
         }
         Thread {
             // The Innertube player endpoint normally returns signed adaptive
@@ -273,7 +275,7 @@ object YtStreamHelper {
                     cachedSuccess(cached)
                     return@Thread
                 }
-                tryFetch(videoId, 0, null, null, "", cachedSuccess, onError = { apiError ->
+                tryFetch(videoId, cachedSuccess, onError = { apiError ->
                     // yt-dlp runs on its own thread so a hung Python call can be
                     // abandoned after a fixed budget instead of blocking forever.
                     val task = ytdlpExecutor.submit {
@@ -378,6 +380,10 @@ else:
             if (raw.length < 100) { onFallback("yt-dlp returned empty"); return }
 
             val root = JSONObject(raw)
+            if (root.optString("id", videoId) != videoId) {
+                onFallback("選択した動画と取得結果が一致しません")
+                return
+            }
             val title = root.optString("title", "")
             val uploader = root.optString("uploader", root.optString("channel", ""))
             val duration = root.optLong("duration", 0)
@@ -421,122 +427,77 @@ else:
                 playbackUrl, title, uploader, duration, bestBr, thumb,
                 videoId = videoId,
                 fullJson = raw,
-                muxedUrl = if (audioUrl.isEmpty()) muxedUrl else ""
+                muxedUrl = muxedUrl
             ))
         } catch (e: Exception) { onFallback("yt-dlp: ${e.message}") }
     }
 
-    private fun tryFetch(videoId: String, clientIndex: Int, prevTitle: String?, prevArtist: String?, fallbackQuery: String, onSuccess: (YtAudioResult) -> Unit, onError: (String) -> Unit, startedAt: Long = android.os.SystemClock.elapsedRealtime(), deadline: Long = startedAt + 8_000L) {
-        val remainingMs = deadline - android.os.SystemClock.elapsedRealtime()
-        if (remainingMs <= 0L) {
-            AppLogger.w("YT_FETCH", "Innertube resolution budget exceeded videoId=$videoId")
-            onError("Innertube resolution budget exceeded")
+    private data class PlaybackCandidate(val url: String, val bitrate: Int, val priority: Int)
+
+    private fun tryFetch(
+        videoId: String,
+        onSuccess: (YtAudioResult) -> Unit,
+        onError: (String) -> Unit,
+        deadline: Long,
+    ) {
+        var lastStatus = "音声形式なし"
+        for (client in playerClients) {
+            if (android.os.SystemClock.elapsedRealtime() >= deadline) break
+            val response = try {
+                JSONObject(callPlayerApi(videoId, client))
+            } catch (error: Exception) {
+                lastStatus = error.message ?: "通信エラー"
+                continue
+            }
+            lastStatus = response.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
+            if (lastStatus != "OK") continue
+            val streams = response.optJSONObject("streamingData") ?: continue
+            val audio = ArrayList<PlaybackCandidate>()
+            val muxed = ArrayList<PlaybackCandidate>()
+            val adaptive = streams.optJSONArray("adaptiveFormats")
+            for (i in 0 until (adaptive?.length() ?: 0)) {
+                val format = adaptive?.optJSONObject(i) ?: continue
+                val mime = format.optString("mimeType")
+                val url = format.optString("url")
+                if (!mime.startsWith("audio/") || url.isBlank()) continue
+                val bitrate = format.optInt("bitrate")
+                val priority = bitrate / 1000 + if (mime.contains("audio/mp4")) 10_000 else 0
+                audio.add(PlaybackCandidate(url, bitrate, priority))
+            }
+            // Some MVs only expose progressive MP4. Its audio track can play
+            // even when adaptiveFormats is empty or omitted.
+            val progressive = streams.optJSONArray("formats")
+            for (i in 0 until (progressive?.length() ?: 0)) {
+                val format = progressive?.optJSONObject(i) ?: continue
+                val mime = format.optString("mimeType")
+                val url = format.optString("url")
+                if (!mime.startsWith("video/mp4") || !mime.contains("mp4a") || url.isBlank()) continue
+                muxed.add(PlaybackCandidate(url, format.optInt("bitrate"), -format.optInt("height", 1080)))
+            }
+            val candidates = (audio.sortedByDescending { it.priority }.take(1) +
+                muxed.sortedByDescending { it.priority }.take(1) +
+                audio.sortedByDescending { it.priority }.drop(1).take(2)).distinctBy { it.url }
+            val playable = candidates.firstOrNull {
+                android.os.SystemClock.elapsedRealtime() < deadline && isUrlPlayable(it.url)
+            } ?: continue
+            val details = response.optJSONObject("videoDetails")
+            val returnedId = details?.optString("videoId").orEmpty()
+            if (returnedId.isNotBlank() && returnedId != videoId) continue
+            val thumbs = details?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+            val thumbnail = thumbs?.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty()
+            onSuccess(YtAudioResult(
+                audioUrl = playable.url,
+                title = details?.optString("title").orEmpty(),
+                uploader = details?.optString("author").orEmpty(),
+                durationSeconds = details?.optString("lengthSeconds")?.toLongOrNull() ?: 0L,
+                bestBitrate = playable.bitrate,
+                thumbnailUrl = thumbnail,
+                videoId = videoId,
+                muxedUrl = playable.url.takeIf { chosen -> muxed.any { it.url == chosen } }.orEmpty(),
+            ))
             return
         }
-        if (clientIndex >= playerClients.size) {
-            if (fallbackQuery.startsWith("FALLBACK_DONE:")) { onError("Fallback also failed: " + fallbackQuery.removePrefix("FALLBACK_DONE:")); return }
-            if (fallbackQuery.isNotEmpty() && remainingMs > 3_000L) { doYoutubeFallback(fallbackQuery, onSuccess, onError, deadline); return }
-            onError("All ${playerClients.size} clients failed"); return
-        }
-        val pc = playerClients[clientIndex]
-        try {
-            val root = JSONObject(callPlayerApi(videoId, pc))
-            val pa = root.optJSONObject("playabilityStatus")
-            val status = pa?.optString("status", "?") ?: "?"
-            val streamingData = root.optJSONObject("streamingData")
-            val af = streamingData?.optJSONArray("adaptiveFormats")
-            if (status == "OK" && af != null && af.length() > 0) {
-                val vd = root.optJSONObject("videoDetails")
-                val title = vd?.optString("title", prevTitle ?: "")?.ifEmpty { prevTitle } ?: (prevTitle ?: "")
-                val author = vd?.optString("author", prevArtist ?: "")?.ifEmpty { prevArtist } ?: (prevArtist ?: "")
-                var audioUrl = ""; var bb = 0; var bestAudioScore = -1
-                for (i in 0 until af.length()) {
-                    val f = af.getJSONObject(i)
-                    val mt = f.optString("mimeType", "")
-                    val br = f.optInt("bitrate", 0)
-                    val u = f.optString("url", "")
-                    // A signatureCipher URL is not usable as-is: decrypting `s`
-                    // requires running YouTube's obfuscated player JS. Skipping
-                    // it avoids probing a guaranteed-403 URL. yt-dlp handles
-                    // these formats when every client returns a cipher.
-                    if (u.isEmpty()) continue
-                    val codec = f.optString("codecs", mt)
-                    val fastAac = mt.contains("audio/mp4") || codec.contains("mp4a", true)
-                    val audioScore = br / 1000 + if (fastAac) 10_000 else 0
-                    if (mt.startsWith("audio/") && audioScore > bestAudioScore) {
-                        bestAudioScore = audioScore; bb = br; audioUrl = u
-                    }
-                }
-                // Prefer a small muxed MP4 for the audio MediaSession. NX779J
-                // reaches AAC PCM much faster from this progressive format
-                // than from a separate WebM/Opus adaptive stream. The app
-                // disables its video track, so background playback never owns
-                // a video decoder.
-                val progressive = streamingData.optJSONArray("formats")
-                var muxedUrl = ""
-                if (progressive != null) {
-                    var chosenHeight = Int.MAX_VALUE
-                    for (i in 0 until progressive.length()) {
-                        val f = progressive.optJSONObject(i) ?: continue
-                        val mt = f.optString("mimeType")
-                        val height = f.optInt("height", Int.MAX_VALUE)
-                        val u = f.optString("url")
-                        if (u.isNotEmpty() && mt.contains("video/mp4") && mt.contains("mp4a") &&
-                            height < chosenHeight) {
-                            chosenHeight = height
-                            muxedUrl = u
-                        }
-                    }
-                }
-                // Audio-only playback. Probe the adaptive audio URL first and
-                // fall back to a progressive MP4 (audio track only) if needed.
-                val candidates = listOf(audioUrl, muxedUrl)
-                    .filter { it.isNotEmpty() }
-                    .distinct()
-                val playable = candidates.firstOrNull { isUrlPlayable(it) }
-                if (playable == null) {
-                    AppLogger.w("YT_FETCH", "${pc.name} returned HTTP-rejected stream; trying next client")
-                    tryFetch(videoId, clientIndex + 1, title, author, fallbackQuery, onSuccess, onError, startedAt, deadline)
-                    return
-                }
-                val thumb = vd?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")?.let { if (it.length() > 0) it.getJSONObject(it.length() - 1).optString("url", "") else "" } ?: ""
-                onSuccess(YtAudioResult(
-                    playable, title, author,
-                    vd?.optString("lengthSeconds", "0")?.toLongOrNull() ?: 0L,
-                    bb, thumb,
-                    videoId = videoId,
-                    muxedUrl = if (audioUrl.isEmpty()) muxedUrl else ""
-                ))
-            } else {
-                val vd = root.optJSONObject("videoDetails")
-                val newT = vd?.optString("title", prevTitle ?: "")?.ifEmpty { prevTitle } ?: prevTitle
-                val newA = vd?.optString("author", prevArtist ?: "")?.ifEmpty { prevArtist } ?: prevArtist
-                val newFq = if (fallbackQuery.isEmpty() && newT != null && newA != null) "$newA $newT" else fallbackQuery
-                tryFetch(videoId, clientIndex + 1, newT, newA, newFq, onSuccess, onError, startedAt, deadline)
-            }
-        } catch (e: Exception) { tryFetch(videoId, clientIndex + 1, prevTitle, prevArtist, fallbackQuery, onSuccess, onError, startedAt, deadline) }
-    }
-
-    private fun doYoutubeFallback(query: String, onSuccess: (YtAudioResult) -> Unit, onError: (String) -> Unit, deadline: Long) {
-        YtSearchHelper.search(query, listOf("videos"),
-            onResults = { items ->
-                if (items.isEmpty()) { onError("Fallback: no YouTube results"); return@search }
-                val best = items.map { it to scoreMatch(query, it) }.sortedByDescending { it.second }.first()
-                extractVideoId(best.first.url)?.let { vid -> tryFetch(vid, 0, best.first.title, best.first.uploader, "FALLBACK_DONE:${best.first.title}", onSuccess, onError, deadline = deadline) } ?: onError("Fallback: no videoId")
-            },
-            onError = { onError("Fallback search: $it") })
-    }
-
-    private fun scoreMatch(query: String, item: YtSearchItem): Int {
-        val qp = query.lowercase().split(" ").filter { it.length > 1 }; var s = 0
-        val tw = item.title.lowercase().split(" "); s += qp.count { q -> tw.any { it.contains(q) } } * 20
-        val aw = item.uploader.lowercase().split(" "); s += qp.count { q -> aw.any { it.contains(q) } } * 15
-        if (item.uploader.lowercase().contains(" - topic")) s += 30
-        if (item.title.lowercase().contains("official audio")) s += 25
-        if (item.title.lowercase().contains("official music video")) s += 20
-        if (item.durationSeconds in 120..600) s += 5
-        if (item.title.lowercase().let { it.contains("lyrics") || it.contains("cover") || it.contains("karaoke") || it.contains("カバー") }) s -= 30
-        return s
+        onError("音声を取得できませんでした ($lastStatus)")
     }
 
     private fun callPlayerApi(videoId: String, pc: PlayerClient): String {
@@ -940,7 +901,7 @@ else:
     }
 
     fun fetchMix(seedVideoId: String, mixId: String, onSuccess: (YtPlaylistInfo) -> Unit, onError: (String) -> Unit) {
-        if (seedVideoId.length != 11) {
+        if (seedVideoId.isNotEmpty() && !seedVideoId.matches(Regex("[A-Za-z0-9_-]{11}"))) {
             onError("ミックスの起点曲を特定できません")
             return
         }
@@ -948,7 +909,7 @@ else:
             try {
                 val body = JSONObject().apply {
                     put("context", musicContext())
-                    put("videoId", seedVideoId)
+                    if (seedVideoId.isNotEmpty()) put("videoId", seedVideoId)
                     put("playlistId", mixId)
                 }
                 val response = postMusic("next", body)

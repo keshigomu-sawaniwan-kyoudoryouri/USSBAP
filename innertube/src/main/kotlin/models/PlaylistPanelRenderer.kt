@@ -9,7 +9,7 @@ data class PlaylistPanelRenderer(
     val titleText: Runs?,
     val shortBylineText: Runs?,
     val contents: List<Content>,
-    val isInfinite: Boolean,
+    val isInfinite: Boolean = false,
     val numItemsToShow: Int?,
     val playlistId: String?,
     val continuations: List<Continuation>?,

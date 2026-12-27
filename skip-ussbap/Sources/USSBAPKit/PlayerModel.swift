@@ -304,6 +304,8 @@ public final class PlayerModel: ObservableObject {
 
     func resumeOnSystemOutput() { sharedPlayerBridge?.resumeOnSystemOutput() }
 
+    func checkAppUpdate() { sharedPlayerBridge?.checkAppUpdate() }
+
     func exportBackup() { sharedPlayerBridge?.exportBackup() }
     func importBackup() { sharedPlayerBridge?.importBackup() }
 

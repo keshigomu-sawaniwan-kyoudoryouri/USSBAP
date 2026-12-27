@@ -29,6 +29,7 @@ enum LibraryScope: Identifiable, Hashable {
 struct LibraryView: View {
     @ObservedObject var player: PlayerModel
     @State private var scope: LibraryScope?
+    @State private var showTiles = UserDefaults.standard.bool(forKey: "libraryShowTiles")
 
     /// Everything that is not a downloaded YouTube track lives in the single
     /// local list.
@@ -50,6 +51,7 @@ struct LibraryView: View {
                     player: player,
                     scope: scope,
                     tracks: tracks(for: scope),
+                    showTiles: $showTiles,
                     onBack: { self.scope = nil }
                 )
                 .id(scope)
@@ -73,33 +75,54 @@ struct LibraryView: View {
                 if player.library.isEmpty {
                     emptyLibraryCard
                 } else {
-                    folderRow(
-                        title: "ローカル",
-                        count: localTracks.count,
-                        icon: "square.stack.fill",
-                        hue: 0.55
-                    ) {
-                        scope = .local
-                    }
-
-                    folderRow(
-                        title: "ダウンロード",
-                        count: downloadedTracks.count,
-                        icon: "arrow.down.circle.fill",
-                        hue: 0.10
-                    ) {
-                        scope = .downloads
-                    }
-
-                    if !player.recentTracks.isEmpty {
-                        folderRow(
-                            title: "最近再生",
-                            count: player.recentTracks.count,
-                            icon: "clock.arrow.circlepath",
-                            hue: 0.68
-                        ) {
-                            scope = .recent
+                    HStack {
+                        Spacer()
+                        Button(showTiles ? "リスト表示" : "タイル表示") {
+                            showTiles.toggle()
+                            UserDefaults.standard.set(showTiles, forKey: "libraryShowTiles")
                         }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Theme.accent)
+                        .frame(height: 44)
+                    }
+                    if showTiles {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 12)], spacing: 12) {
+                            folderTile("ローカル", icon: "music.note.list", count: localTracks.count) { scope = .local }
+                            folderTile("ダウンロード", icon: "arrow.down.circle", count: downloadedTracks.count) { scope = .downloads }
+                            if !player.recentTracks.isEmpty {
+                                folderTile("最近再生", icon: "clock.arrow.circlepath", count: player.recentTracks.count) { scope = .recent }
+                            }
+                        }
+                    } else {
+                        folderRow(
+                            title: "ローカル",
+                            count: localTracks.count,
+                            icon: "square.stack.fill",
+                            hue: 0.55
+                        ) {
+                            scope = .local
+                        }
+
+                        folderRow(
+                            title: "ダウンロード",
+                            count: downloadedTracks.count,
+                            icon: "arrow.down.circle.fill",
+                            hue: 0.10
+                        ) {
+                            scope = .downloads
+                        }
+
+                        if !player.recentTracks.isEmpty {
+                            folderRow(
+                                title: "最近再生",
+                                count: player.recentTracks.count,
+                                icon: "clock.arrow.circlepath",
+                                hue: 0.68
+                            ) {
+                                scope = .recent
+                            }
+                        }
+
                     }
 
                     addMusicRow
@@ -118,6 +141,20 @@ struct LibraryView: View {
             .padding(.top, 6)
             .padding(.bottom, 18)
         }
+    }
+
+    private func folderTile(_ title: String, icon: String, count: Int, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: icon).font(.system(size: 23)).foregroundColor(Theme.accent)
+                Text(title).font(.system(size: 14, weight: .bold)).foregroundColor(.white)
+                Text("\(count) 曲").font(.system(size: 11)).foregroundColor(Theme.secondaryText)
+            }
+            .frame(maxWidth: .infinity, minHeight: 100, alignment: .leading)
+            .padding(.horizontal, 12)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+        }
+        .buttonStyle(.plain)
     }
 
     private var emptyLibraryCard: some View {
@@ -236,6 +273,7 @@ struct LibraryDetailView: View {
     @ObservedObject var player: PlayerModel
     let scope: LibraryScope
     let tracks: [Track]
+    @Binding var showTiles: Bool
     let onBack: () -> Void
 
     /// Drill-down stack: empty = album / artist / song summary.
@@ -267,6 +305,20 @@ struct LibraryDetailView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Spacer()
+                    Button(action: {
+                        showTiles.toggle()
+                        UserDefaults.standard.set(showTiles, forKey: "libraryShowTiles")
+                    }) {
+                        Label(showTiles ? "リスト表示" : "タイル表示",
+                              systemImage: showTiles ? "list.bullet" : "square.grid.2x2")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(Theme.accent)
+                            .frame(height: 44)
+                    }
+                    .buttonStyle(.plain)
+                }
                 pageContent
             }
             .padding(.horizontal, 14)
@@ -406,9 +458,19 @@ struct LibraryDetailView: View {
     private var albumList: some View {
         VStack(alignment: .leading, spacing: 4) {
             listHeader("\(albums.count) 枚")
-            VStack(spacing: 2) {
-                ForEach(albums, id: \.name) { album in
-                    albumRow(name: album.name, tracks: album.tracks)
+            if showTiles {
+                LazyVGrid(columns: tileColumns, spacing: 12) {
+                    ForEach(albums, id: \.name) { album in
+                        libraryTile(title: album.name, detail: "\(album.tracks.count) 曲", track: album.tracks.first) {
+                            open(.album(album.name))
+                        }
+                    }
+                }
+            } else {
+                LazyVStack(spacing: 2) {
+                    ForEach(albums, id: \.name) { album in
+                        albumRow(name: album.name, tracks: album.tracks)
+                    }
                 }
             }
         }
@@ -417,9 +479,19 @@ struct LibraryDetailView: View {
     private var artistList: some View {
         VStack(alignment: .leading, spacing: 4) {
             listHeader("\(artists.count) 人")
-            VStack(spacing: 2) {
-                ForEach(artists, id: \.name) { artist in
-                    artistRow(name: artist.name, tracks: artist.tracks)
+            if showTiles {
+                LazyVGrid(columns: tileColumns, spacing: 12) {
+                    ForEach(artists, id: \.name) { artist in
+                        libraryTile(title: artist.name, detail: "\(artist.tracks.count) 曲", track: artist.tracks.first) {
+                            open(.artist(artist.name))
+                        }
+                    }
+                }
+            } else {
+                LazyVStack(spacing: 2) {
+                    ForEach(artists, id: \.name) { artist in
+                        artistRow(name: artist.name, tracks: artist.tracks)
+                    }
                 }
             }
         }
@@ -473,12 +545,49 @@ struct LibraryDetailView: View {
                         .foregroundColor(Theme.accent)
                 }
             }
-            VStack(spacing: 2) {
-                ForEach(sortedTracks) { track in
-                    TrackRow(track: track, player: player, context: sortedTracks)
+            if showTiles {
+                LazyVGrid(columns: tileColumns, spacing: 12) {
+                    ForEach(sortedTracks) { track in
+                        libraryTile(title: track.title, detail: track.artist, track: track) {
+                            player.select(track, context: sortedTracks)
+                        }
+                        .contextMenu {
+                            Button("次に再生") { player.playNext(track) }
+                            Button("キューに追加") { player.enqueue(track) }
+                        }
+                    }
+                }
+            } else {
+                LazyVStack(spacing: 2) {
+                    ForEach(sortedTracks) { track in
+                        TrackRow(track: track, player: player, context: sortedTracks)
+                    }
                 }
             }
         }
+    }
+
+    private var tileColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: 138), spacing: 12)]
+    }
+
+    private func libraryTile(title: String, detail: String, track: Track?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                if let track {
+                    ArtworkView(track: track, size: 112, corner: 8)
+                        .frame(maxWidth: .infinity)
+                }
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold)).foregroundColor(.white).lineLimit(2)
+                Text(detail)
+                    .font(.system(size: 11)).foregroundColor(Theme.secondaryText).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(9)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+        }
+        .buttonStyle(.plain)
     }
 
     private func setSort(_ mode: String, for title: String) {

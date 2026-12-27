@@ -8,6 +8,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import skip.lib.*
+import skip.lib.Array
 
 import skip.ui.*
 import skip.foundation.*
@@ -34,68 +35,139 @@ internal class HomeView: View, MutableStruct {
             didmutate()
         }
 
-    private val isStreaming: Boolean
-        get() {
-            return player.current?.isStreaming == true
-        }
-
     override fun body(): View {
         return ComposeBuilder { composectx: ComposeContext ->
             ScrollView(showsIndicators = false) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    VStack(alignment = HorizontalAlignment.leading, spacing = 8.0) { ->
+                    LazyVStack(alignment = HorizontalAlignment.leading, spacing = 16.0) { ->
                         ComposeBuilder { composectx: ComposeContext ->
-                            DeckSectionTitle(text = "SIGNAL // DECK").Compose(composectx)
-                            SignalDeckCard(player = player).Compose(composectx)
-
-                            NowPlayingCard(player = player).Compose(composectx)
-
-                            DeckSectionTitle(text = "SOURCE")
-                                .padding(Edge.Set.top, 0.0).Compose(composectx)
+                            if (player.current != null) {
+                                NowPlayingCard(player = player).Compose(composectx)
+                            }
 
                             HStack(spacing = 10.0) { ->
                                 ComposeBuilder { composectx: ComposeContext ->
-                                    sourcePill(title = "STREAM", active = isStreaming) { -> openStream() }.Compose(composectx)
-                                    sourcePill(title = "LIBRARY", active = !isStreaming) { -> openLibrary() }.Compose(composectx)
+                                    shortcut("ライブラリ", icon = "music.note.list", action = openLibrary).Compose(composectx)
+                                    shortcut("YouTube Music", icon = "play.rectangle", action = openStream).Compose(composectx)
                                     ComposeResult.ok
                                 }
                             }.Compose(composectx)
 
-                            Text(LocalizedStringKey(stringLiteral = "STREAM は検索タブの YouTube、LIBRARY はローカルの音源を開きます。"))
-                                .font(Font.system(size = 10.0))
-                                .foregroundColor(Theme.tertiaryText)
-                                .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+                            if (player.library.isEmpty && !player.isLoadingLibrary) {
+                                ShellCard { ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        Text(LocalizedStringKey(stringLiteral = "端末の曲を追加"))
+                                            .font(Font.system(size = 16.0, weight = Font.Weight.bold)).foregroundColor(Color.white).Compose(composectx)
+                                        Text(LocalizedStringKey(stringLiteral = "音楽フォルダを選ぶと、曲をライブラリから開けます。"))
+                                            .font(Font.system(size = 12.0)).foregroundColor(Theme.secondaryText)
+                                            .padding(Edge.Set.vertical, 6.0).Compose(composectx)
+                                        Button(LocalizedStringKey(stringLiteral = "音楽フォルダを選ぶ")) { -> player.requestAddMusic() }
+                                            .foregroundColor(Theme.accent).Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }.Compose(composectx)
+                            }
+
+                            if (!player.recentTracks.isEmpty) {
+                                DeckSectionTitle(text = "最近再生した曲").Compose(composectx)
+                                ScrollView(Axis.Set.horizontal, showsIndicators = false) { ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        LazyHStack(alignment = VerticalAlignment.top, spacing = 12.0) { ->
+                                            ComposeBuilder { composectx: ComposeContext ->
+                                                ForEach(Array(player.recentTracks.prefix(12))) { track ->
+                                                    ComposeBuilder { composectx: ComposeContext ->
+                                                        Button(action = { -> player.select(track) }) { ->
+                                                            ComposeBuilder { composectx: ComposeContext ->
+                                                                VStack(alignment = HorizontalAlignment.leading, spacing = 6.0) { ->
+                                                                    ComposeBuilder { composectx: ComposeContext ->
+                                                                        ArtworkView(track = track, size = 104.0, corner = 8.0).Compose(composectx)
+                                                                        Text(track.title)
+                                                                            .font(Font.system(size = 12.0, weight = Font.Weight.semibold))
+                                                                            .foregroundColor(Color.white)
+                                                                            .lineLimit(2).Compose(composectx)
+                                                                        Text(track.artist)
+                                                                            .font(Font.system(size = 10.0))
+                                                                            .foregroundColor(Theme.secondaryText)
+                                                                            .lineLimit(1).Compose(composectx)
+                                                                        ComposeResult.ok
+                                                                    }
+                                                                }
+                                                                .frame(width = 104.0, alignment = Alignment.leading).Compose(composectx)
+                                                                ComposeResult.ok
+                                                            }
+                                                        }
+                                                        .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+                                                        ComposeResult.ok
+                                                    }
+                                                }.Compose(composectx)
+                                                ComposeResult.ok
+                                            }
+                                        }.Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }.Compose(composectx)
+                            }
+
+                            DisclosureGroup(content = { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    SignalDeckCard(player = player).padding(Edge.Set.top, 8.0).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }, label = { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    VStack(alignment = HorizontalAlignment.leading, spacing = 4.0) { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Text(LocalizedStringKey(stringLiteral = "オーディオ出力"))
+                                                .font(Font.system(size = 14.0, weight = Font.Weight.semibold)).foregroundColor(Color.white).Compose(composectx)
+                                            Text({
+                                                val str = LocalizedStringKey.StringInterpolation(literalCapacity = 0, interpolationCount = 0)
+                                                str.appendInterpolation(player.outputDetail)
+                                                str.appendLiteral(" · ")
+                                                str.appendInterpolation(player.activeRouteText)
+                                                LocalizedStringKey(stringInterpolation = str)
+                                            }())
+                                                .font(Font.system(size = 11.0)).foregroundColor(Theme.secondaryText)
+                                                .lineLimit(2).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }.Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            })
+                            .tint(Theme.accent).Compose(composectx)
                             ComposeResult.ok
                         }
                     }
                     .padding(Edge.Set.horizontal, 14.0)
-                    .padding(Edge.Set.top, 0.0)
-                    .padding(Edge.Set.bottom, 10.0)
-                    .fixedSize(horizontal = false, vertical = true).Compose(composectx)
+                    .padding(Edge.Set.top, 6.0)
+                    .padding(Edge.Set.bottom, 16.0).Compose(composectx)
                     ComposeResult.ok
                 }
-            }.Compose(composectx)
+            }
+            .onAppear { -> player.reloadRecent() }.Compose(composectx)
         }
     }
 
-    private fun sourcePill(title: String, active: Boolean, action: () -> Unit): View {
-        // ZStack composition: Text.frame(...).background(Capsule) does not
-        // render the capsule in SkipUI's Compose backend, while shapes filled
-        // inside a ZStack do.
-        return ZStack { ->
+    private fun shortcut(title: String, icon: String, action: () -> Unit): View {
+        return Button(action = action) { ->
             ComposeBuilder { composectx: ComposeContext ->
-                Capsule().fill(Theme.accent.opacity(if (active) 1.0 else 0.55)).Compose(composectx)
-                Text(title)
-                    .font(Font.system(size = 15.0, weight = Font.Weight.bold))
-                    .foregroundColor(Color.black.opacity(if (active) 0.92 else 0.55)).Compose(composectx)
+                HStack(spacing = 8.0) { ->
+                    ComposeBuilder { composectx: ComposeContext ->
+                        Image(systemName = icon).foregroundColor(Theme.accent).Compose(composectx)
+                        Text(title)
+                            .font(Font.system(size = 13.0, weight = Font.Weight.semibold)).foregroundColor(Color.white)
+                            .lineLimit(1).Compose(composectx)
+                        ComposeResult.ok
+                    }
+                }
+                .frame(maxWidth = Double.infinity)
+                .frame(height = 48.0)
+                .background(RoundedRectangle(cornerRadius = 10.0).fill(Theme.cardElevated)).Compose(composectx)
                 ComposeResult.ok
             }
         }
-        .frame(height = 46.0)
-        .frame(maxWidth = Double.infinity)
-        .onTapGesture { _ -> action() }
+        .buttonStyle(PlainButtonStyle.plain)
     }
-
 
     constructor(player: PlayerModel, openLibrary: () -> Unit, openStream: () -> Unit) {
         this._player = skip.ui.Bindable(player)
@@ -163,8 +235,8 @@ internal class SignalDeckCard: View {
 
                             VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->
                                 ComposeBuilder { composectx: ComposeContext ->
-                                    Text(player.outputTitle)
-                                        .font(Font.system(size = 24.0, weight = Font.Weight.bold))
+                                    Text(player.outputDetail)
+                                        .font(Font.system(size = 19.0, weight = Font.Weight.bold))
                                         .foregroundColor(Color.white).Compose(composectx)
                                     FieldLabel(text = "OUTPUT").Compose(composectx)
                                     HStack(spacing = 8.0) { ->
@@ -191,7 +263,7 @@ internal class SignalDeckCard: View {
                                 ComposeBuilder { composectx: ComposeContext ->
                                     InfoRow(label = "AI RESTORATION", value = player.aiStatusLabel, valueColor = if (player.aiRestorationStatus == AIRestorationStatus.active) Theme.warn else Color.white).Compose(composectx)
                                     InfoRow(label = "EQUALIZER", value = player.eqStatusLabel, valueColor = if (player.eqApplied) Theme.warn else Color.white).Compose(composectx)
-                                    InfoRow(label = "AUDIO ENGINE", value = if (player.usesPlayerItemPlayback) "AVPLAYER" else (if (player.eqApplied) "EQ" else "DIRECT")).Compose(composectx)
+                                    InfoRow(label = "出力経路", value = player.activeRouteText).Compose(composectx)
                                     InfoRow(label = "VOLUME", value = "SYSTEM").Compose(composectx)
                                     ComposeResult.ok
                                 }
@@ -227,8 +299,8 @@ internal class SignalDeckCard: View {
 
                             VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->
                                 ComposeBuilder { composectx: ComposeContext ->
-                                    Text(player.outputTitle)
-                                        .font(Font.system(size = 24.0, weight = Font.Weight.bold))
+                                    Text(player.outputDetail)
+                                        .font(Font.system(size = 19.0, weight = Font.Weight.bold))
                                         .foregroundColor(Color.white).Compose(composectx)
                                     FieldLabel(text = "OUTPUT").Compose(composectx)
                                     Text(player.outputRateText)
@@ -330,20 +402,32 @@ internal class NowPlayingCard: View {
                         val matchtarget_1 = player.current
                         if (matchtarget_1 != null) {
                             val track = matchtarget_1
-                            FieldLabel(text = "NOW PLAYING").Compose(composectx)
-
-                            Text(track.title)
-                                .font(Font.system(size = 24.0, weight = Font.Weight.bold))
-                                .foregroundColor(Color.white)
-                                .lineLimit(2)
-                                .minimumScaleFactor(0.7)
-                                .padding(Edge.Set.top, 8.0).Compose(composectx)
-
-                            Text(track.artist)
-                                .font(Font.system(size = 15.0))
-                                .foregroundColor(Theme.secondaryText)
-                                .lineLimit(1)
-                                .padding(Edge.Set.top, 1.0).Compose(composectx)
+                            Button(action = { -> player.showNowPlaying = true }) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    HStack(spacing = 12.0) { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            ArtworkView(track = track, size = 60.0, corner = 8.0).Compose(composectx)
+                                            VStack(alignment = HorizontalAlignment.leading, spacing = 4.0) { ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    FieldLabel(text = "再生中").Compose(composectx)
+                                                    Text(track.title)
+                                                        .font(Font.system(size = 18.0, weight = Font.Weight.bold)).foregroundColor(Color.white)
+                                                        .lineLimit(2).Compose(composectx)
+                                                    Text(track.artist)
+                                                        .font(Font.system(size = 12.0)).foregroundColor(Theme.secondaryText)
+                                                        .lineLimit(1).Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
+                                            }.Compose(composectx)
+                                            Spacer(minLength = 4.0).Compose(composectx)
+                                            Image(systemName = "chevron.right").foregroundColor(Theme.accent).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }.Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }
+                            .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
 
                             Rectangle()
                                 .fill(Theme.hairline)

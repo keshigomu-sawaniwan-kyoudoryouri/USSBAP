@@ -751,8 +751,7 @@ internal class SearchView: View {
                                                 ComposeBuilder { composectx: ComposeContext ->
                                                     ForEach(Array(player.accountPreview.enumerated()), id = { it.offset }) { (index, track) ->
                                                         ComposeBuilder { composectx: ComposeContext ->
-                                                            Button(track.title) { -> player.playAccountPreview(startingAt = index) }
-                                                                .foregroundColor(Color.white).Compose(composectx)
+                                                            YouTubeCollectionTrackRow(video = track, player = player) { -> player.playAccountPreview(startingAt = index) }.Compose(composectx)
                                                             ComposeResult.ok
                                                         }
                                                     }.Compose(composectx)

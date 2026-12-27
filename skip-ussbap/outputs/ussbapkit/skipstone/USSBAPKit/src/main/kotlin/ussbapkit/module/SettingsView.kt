@@ -75,6 +75,9 @@ internal class SettingsView: View {
 
                             NeonRowButton(title = "再生設定", detail = player.outputTitle) { -> showPlaybackSettings = true }.Compose(composectx)
 
+                            MiniSectionLabel(text = "アプリ").Compose(composectx)
+                            NeonRowButton(title = "アップデートを確認", detail = "GitHub Releases") { -> player.checkAppUpdate() }.Compose(composectx)
+
                             MiniSectionLabel(text = "バックアップ").Compose(composectx)
                             NeonRowButton(title = "バックアップを保存", detail = "設定とプレイリスト") { -> player.exportBackup() }.Compose(composectx)
                             NeonRowButton(title = "バックアップを読み込む", detail = "プレイリストを追加") { -> confirmBackupImport = true }

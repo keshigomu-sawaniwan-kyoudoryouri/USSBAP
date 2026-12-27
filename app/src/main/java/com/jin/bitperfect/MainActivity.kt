@@ -41,6 +41,13 @@ class MainActivity : ComponentActivity() {
 
     private val bridge by lazy { USSBAPPlayerBridge.get(this) }
 
+    private val appUpdates: AppUpdateController by lazy { AppUpdateController(this) { installSettingsLauncher.launch(it) } }
+    private val installSettingsLauncher: androidx.activity.result.ActivityResultLauncher<Intent> =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            appUpdates.onInstallSettingsReturned()
+        }
+    private val checkUpdatesFromSettings: () -> Unit = { appUpdates.check(manual = true) }
+
     private val addMusicLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             bridge.onFolderPicked(uri)
@@ -83,6 +90,7 @@ class MainActivity : ComponentActivity() {
         initYouTubeStack()
         registerPlayerBridge(bridge)
         ArtworkCacheShared = USSBAPArtworkCache(this)
+        USSBAPPlayerBridge.checkUpdatesHandler = checkUpdatesFromSettings
         USSBAPPlayerBridge.folderPickerHandler = { addMusicLauncher.launch(null) }
         USSBAPPlayerBridge.exportBackupHandler = { exportBackupLauncher.launch("USSBAP-backup.json") }
         USSBAPPlayerBridge.importBackupHandler = { importBackupLauncher.launch(arrayOf("application/json", "text/plain")) }
@@ -101,6 +109,7 @@ class MainActivity : ComponentActivity() {
 
         checkForCrash()
         handleIntent(intent)
+        if (savedInstanceState == null) appUpdates.check(manual = false)
     }
 
     /** NewPipe/yt-dlp/stream-cache bootstrap, mirroring the previous host. */
@@ -130,6 +139,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+            appUpdates.check(manual = false)
+        }
         handleIntent(intent)
     }
 
@@ -143,6 +155,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (USSBAPPlayerBridge.checkUpdatesHandler === checkUpdatesFromSettings) {
+            USSBAPPlayerBridge.checkUpdatesHandler = null
+        }
+        appUpdates.close()
         if (isFinishing) {
             USSBAPPlayerBridge.exportBackupHandler = null
             USSBAPPlayerBridge.importBackupHandler = null

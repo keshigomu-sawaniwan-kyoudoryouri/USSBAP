@@ -554,7 +554,8 @@ struct ForYouView: View {
     }
 
     private func openHomeItem(_ item: AccountMix) {
-        if item.id.hasPrefix("video:") || item.id.hasPrefix("RDAMV") {
+        let prefix = String(item.id.dropLast(11))
+        if item.id.hasPrefix("video:") || prefix == "RDAMV" || prefix == "RDAMVM" {
             player.playAccountMix(item)
         } else {
             selectedMix = item
@@ -588,15 +589,9 @@ struct ForYouView: View {
                             Button("すべて再生") { player.playAccountPreview(startingAt: 0) }
                                 .foregroundColor(Theme.accent)
                             ForEach(Array(player.accountPreview.enumerated()), id: \.offset) { index, video in
-                                Button(action: { player.playAccountPreview(startingAt: index) }) {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(video.title).foregroundColor(.white)
-                                        Text(video.channel).foregroundColor(Theme.secondaryText)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.vertical, 7)
+                                YouTubeCollectionTrackRow(video: video, player: player) {
+                                    player.playAccountPreview(startingAt: index)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                     } else if let shelf = expandedShelf {
@@ -759,6 +754,88 @@ struct ForYouView: View {
             }
             .frame(height: 34)
             .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+
+/// Shared by home shelves and search results that open a YouTube collection.
+struct YouTubeCollectionTrackRow: View {
+    let video: YouTubeVideo
+    @ObservedObject var player: PlayerModel
+    let onPlay: () -> Void
+    @State private var choosingPlaylist = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: onPlay) {
+                HStack(spacing: 10) {
+                    if let source = video.thumbnailURL, let url = URL(string: source) {
+                        AsyncImage(url: url, scale: 1.0, content: { image in
+                            image.resizable().aspectRatio(contentMode: ContentMode.fill)
+                        }, placeholder: { artworkPlaceholder })
+                        .frame(width: 46, height: 46)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                    } else {
+                        artworkPlaceholder.frame(width: 46, height: 46)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(video.title).foregroundColor(.white).lineLimit(2)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(video.channel).foregroundColor(Theme.secondaryText).lineLimit(1)
+                            .font(.system(size: 11))
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+
+            Menu {
+                Button("単曲で再生") { player.streamYouTube(video) }
+                Button("次に再生") { player.queueYouTube(video, next: true) }
+                Button("キューの最後に追加") { player.queueYouTube(video, next: false) }
+                Button("プレイリストに追加") {
+                    player.reloadPlaylists()
+                    choosingPlaylist = true
+                }
+                Button("ダウンロード") { player.downloadYouTube(video, autoplay: false) }
+            } label: {
+                Image(systemName: "line.3.horizontal")
+                    .foregroundColor(Theme.accent).frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("曲の操作")
+        }
+        .padding(.vertical, 4)
+        .sheet(isPresented: $choosingPlaylist) {
+            VStack(alignment: .leading, spacing: 12) {
+                DeckSectionTitle(text: "プレイリストに追加")
+                if player.playlists.isEmpty {
+                    Text("プレイリストがありません").foregroundColor(Theme.secondaryText)
+                }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(player.playlists) { playlist in
+                            Button(playlist.name) {
+                                player.saveYouTubeToPlaylist(video, playlist: playlist)
+                                choosingPlaylist = false
+                            }
+                            .foregroundColor(.white)
+                        }
+                    }
+                }
+                Button("閉じる") { choosingPlaylist = false }.foregroundColor(Theme.accent)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Theme.background)
+        }
+    }
+
+    private var artworkPlaceholder: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6).fill(Theme.cardElevated)
+            Image(systemName: "music.note").foregroundColor(Theme.secondaryText)
         }
     }
 }

@@ -55,6 +55,12 @@ internal class LibraryView: View {
             _scope.wrappedValue = newValue
         }
     private var _scope: skip.ui.State<LibraryScope?> = skip.ui.State(null)
+    private var showTiles: Boolean
+        get() = _showTiles.wrappedValue
+        set(newValue) {
+            _showTiles.wrappedValue = newValue
+        }
+    private var _showTiles: skip.ui.State<Boolean>
 
     /// Everything that is not a downloaded YouTube track lives in the single
     /// local list.
@@ -84,7 +90,7 @@ internal class LibraryView: View {
                         val matchtarget_0 = scope
                         if (matchtarget_0 != null) {
                             val scope = matchtarget_0
-                            return@l LibraryDetailView(player = player, scope = scope, tracks = tracks(for_ = scope), onBack = { -> this.scope = null })
+                            return@l LibraryDetailView(player = player, scope = scope, tracks = tracks(for_ = scope), showTiles = Binding({ _showTiles.wrappedValue }, { it -> _showTiles.wrappedValue = it }), onBack = { -> this.scope = null })
                                 .id(scope).Compose(composectx)
                         } else {
                             return@l libraryHome.Compose(composectx)
@@ -117,6 +123,9 @@ internal class LibraryView: View {
         val rememberedscope by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<LibraryScope?>, Any>) { mutableStateOf(_scope) }
         _scope = rememberedscope
 
+        val rememberedshowTiles by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showTiles) }
+        _showTiles = rememberedshowTiles
+
         return super.Evaluate(context, options)
     }
 
@@ -129,12 +138,39 @@ internal class LibraryView: View {
                             if (player.library.isEmpty) {
                                 emptyLibraryCard.Compose(composectx)
                             } else {
-                                folderRow(title = "ローカル", count = localTracks.count, icon = "square.stack.fill", hue = 0.55) { -> scope = LibraryScope.local }.Compose(composectx)
+                                HStack { ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        Spacer().Compose(composectx)
+                                        Button(if (showTiles) "リスト表示" else "タイル表示") { ->
+                                            showTiles = !showTiles
+                                            UserDefaults.standard.set(showTiles, forKey = "libraryShowTiles")
+                                        }
+                                        .font(Font.system(size = 12.0, weight = Font.Weight.semibold))
+                                        .foregroundColor(Theme.accent)
+                                        .frame(height = 44.0).Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }.Compose(composectx)
+                                if (showTiles) {
+                                    LazyVGrid(columns = arrayOf(GridItem(GridItem.Size.adaptive(minimum = 138.0), spacing = 12.0)), spacing = 12.0) { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            folderTile("ローカル", icon = "music.note.list", count = localTracks.count) { -> scope = LibraryScope.local }.Compose(composectx)
+                                            folderTile("ダウンロード", icon = "arrow.down.circle", count = downloadedTracks.count) { -> scope = LibraryScope.downloads }.Compose(composectx)
+                                            if (!player.recentTracks.isEmpty) {
+                                                folderTile("最近再生", icon = "clock.arrow.circlepath", count = player.recentTracks.count) { -> scope = LibraryScope.recent }.Compose(composectx)
+                                            }
+                                            ComposeResult.ok
+                                        }
+                                    }.Compose(composectx)
+                                } else {
+                                    folderRow(title = "ローカル", count = localTracks.count, icon = "square.stack.fill", hue = 0.55) { -> scope = LibraryScope.local }.Compose(composectx)
 
-                                folderRow(title = "ダウンロード", count = downloadedTracks.count, icon = "arrow.down.circle.fill", hue = 0.10) { -> scope = LibraryScope.downloads }.Compose(composectx)
+                                    folderRow(title = "ダウンロード", count = downloadedTracks.count, icon = "arrow.down.circle.fill", hue = 0.10) { -> scope = LibraryScope.downloads }.Compose(composectx)
 
-                                if (!player.recentTracks.isEmpty) {
-                                    folderRow(title = "最近再生", count = player.recentTracks.count, icon = "clock.arrow.circlepath", hue = 0.68) { -> scope = LibraryScope.recent }.Compose(composectx)
+                                    if (!player.recentTracks.isEmpty) {
+                                        folderRow(title = "最近再生", count = player.recentTracks.count, icon = "clock.arrow.circlepath", hue = 0.68) { -> scope = LibraryScope.recent }.Compose(composectx)
+                                    }
+
                                 }
 
                                 addMusicRow.Compose(composectx)
@@ -156,6 +192,31 @@ internal class LibraryView: View {
                 }
             }
         }
+
+    private fun folderTile(title: String, icon: String, count: Int, action: () -> Unit): View {
+        return Button(action = action) { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                VStack(alignment = HorizontalAlignment.leading, spacing = 8.0) { ->
+                    ComposeBuilder { composectx: ComposeContext ->
+                        Image(systemName = icon).font(Font.system(size = 23.0)).foregroundColor(Theme.accent).Compose(composectx)
+                        Text(title).font(Font.system(size = 14.0, weight = Font.Weight.bold)).foregroundColor(Color.white).Compose(composectx)
+                        Text({
+                            val str = LocalizedStringKey.StringInterpolation(literalCapacity = 0, interpolationCount = 0)
+                            str.appendInterpolation(count)
+                            str.appendLiteral(" 曲")
+                            LocalizedStringKey(stringInterpolation = str)
+                        }()).font(Font.system(size = 11.0)).foregroundColor(Theme.secondaryText).Compose(composectx)
+                        ComposeResult.ok
+                    }
+                }
+                .frame(maxWidth = Double.infinity, minHeight = 100.0, alignment = Alignment.leading)
+                .padding(Edge.Set.horizontal, 12.0)
+                .background(RoundedRectangle(cornerRadius = 10.0).fill(Theme.card)).Compose(composectx)
+                ComposeResult.ok
+            }
+        }
+        .buttonStyle(PlainButtonStyle.plain)
+    }
 
     private val emptyLibraryCard: View
         get() {
@@ -264,9 +325,10 @@ internal class LibraryView: View {
         .buttonStyle(PlainButtonStyle.plain)
     }
 
-    private constructor(player: PlayerModel, scope: LibraryScope? = null, privatep: Nothing? = null) {
+    private constructor(player: PlayerModel, scope: LibraryScope? = null, showTiles: Boolean = UserDefaults.standard.bool(forKey = "libraryShowTiles"), privatep: Nothing? = null) {
         this._player = skip.ui.Bindable(player)
         this._scope = skip.ui.State(scope)
+        this._showTiles = skip.ui.State(showTiles)
     }
 
     constructor(player: PlayerModel): this(player = player, privatep = null) {
@@ -341,6 +403,12 @@ internal class LibraryDetailView: View {
     internal var _player: skip.ui.Bindable<PlayerModel>
     internal val scope: LibraryScope
     internal val tracks: Array<Track>
+    internal var showTiles: Boolean
+        get() = _showTiles.wrappedValue
+        set(newValue) {
+            _showTiles.wrappedValue = newValue
+        }
+    internal var _showTiles: Binding<Boolean>
     internal val onBack: () -> Unit
 
     /// Drill-down stack: empty = album / artist / song summary.
@@ -387,6 +455,25 @@ internal class LibraryDetailView: View {
                 ComposeBuilder { composectx: ComposeContext ->
                     VStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
                         ComposeBuilder { composectx: ComposeContext ->
+                            HStack { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Spacer().Compose(composectx)
+                                    Button(action = { ->
+                                        showTiles = !showTiles
+                                        UserDefaults.standard.set(showTiles, forKey = "libraryShowTiles")
+                                    }) { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            Label(if (showTiles) "リスト表示" else "タイル表示", systemImage = if (showTiles) "list.bullet" else "square.grid.2x2")
+                                                .font(Font.system(size = 12.0, weight = Font.Weight.semibold))
+                                                .foregroundColor(Theme.accent)
+                                                .frame(height = 44.0).Compose(composectx)
+                                            ComposeResult.ok
+                                        }
+                                    }
+                                    .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
                             pageContent().Compose(composectx)
                             ComposeResult.ok
                         }
@@ -547,17 +634,31 @@ internal class LibraryDetailView: View {
             return VStack(alignment = HorizontalAlignment.leading, spacing = 4.0) { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     listHeader("${albums.count} 枚").Compose(composectx)
-                    VStack(spacing = 2.0) { ->
-                        ComposeBuilder { composectx: ComposeContext ->
-                            ForEach(albums, id = { it.name }) { album ->
-                                ComposeBuilder { composectx: ComposeContext ->
-                                    albumRow(name = album.name, tracks = album.tracks).Compose(composectx)
-                                    ComposeResult.ok
-                                }
-                            }.Compose(composectx)
-                            ComposeResult.ok
-                        }
-                    }.Compose(composectx)
+                    if (showTiles) {
+                        LazyVGrid(columns = tileColumns, spacing = 12.0) { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                ForEach(albums, id = { it.name }) { album ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        libraryTile(title = album.name, detail = "${album.tracks.count} 曲", track = album.tracks.first) { -> open(LibraryPage.album(album.name)) }.Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }.Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }.Compose(composectx)
+                    } else {
+                        LazyVStack(spacing = 2.0) { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                ForEach(albums, id = { it.name }) { album ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        albumRow(name = album.name, tracks = album.tracks).Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }.Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }.Compose(composectx)
+                    }
                     ComposeResult.ok
                 }
             }
@@ -568,17 +669,31 @@ internal class LibraryDetailView: View {
             return VStack(alignment = HorizontalAlignment.leading, spacing = 4.0) { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     listHeader("${artists.count} 人").Compose(composectx)
-                    VStack(spacing = 2.0) { ->
-                        ComposeBuilder { composectx: ComposeContext ->
-                            ForEach(artists, id = { it.name }) { artist ->
-                                ComposeBuilder { composectx: ComposeContext ->
-                                    artistRow(name = artist.name, tracks = artist.tracks).Compose(composectx)
-                                    ComposeResult.ok
-                                }
-                            }.Compose(composectx)
-                            ComposeResult.ok
-                        }
-                    }.Compose(composectx)
+                    if (showTiles) {
+                        LazyVGrid(columns = tileColumns, spacing = 12.0) { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                ForEach(artists, id = { it.name }) { artist ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        libraryTile(title = artist.name, detail = "${artist.tracks.count} 曲", track = artist.tracks.first) { -> open(LibraryPage.artist(artist.name)) }.Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }.Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }.Compose(composectx)
+                    } else {
+                        LazyVStack(spacing = 2.0) { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                ForEach(artists, id = { it.name }) { artist ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        artistRow(name = artist.name, tracks = artist.tracks).Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }.Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }.Compose(composectx)
+                    }
                     ComposeResult.ok
                 }
             }
@@ -646,20 +761,69 @@ internal class LibraryDetailView: View {
                         ComposeResult.ok
                     }
                 }.Compose(composectx)
-                VStack(spacing = 2.0) { ->
-                    ComposeBuilder { composectx: ComposeContext ->
-                        ForEach(sortedTracks) { track ->
-                            ComposeBuilder { composectx: ComposeContext ->
-                                TrackRow(track = track, player = player, context = sortedTracks).Compose(composectx)
-                                ComposeResult.ok
-                            }
-                        }.Compose(composectx)
-                        ComposeResult.ok
-                    }
-                }.Compose(composectx)
+                if (showTiles) {
+                    LazyVGrid(columns = tileColumns, spacing = 12.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            ForEach(sortedTracks) { track ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    libraryTile(title = track.title, detail = track.artist, track = track) { -> player.select(track, context = sortedTracks) }
+                                        .contextMenu { ->
+                                            ComposeBuilder { composectx: ComposeContext ->
+                                                Button(LocalizedStringKey(stringLiteral = "次に再生")) { -> player.playNext(track) }.Compose(composectx)
+                                                Button(LocalizedStringKey(stringLiteral = "キューに追加")) { -> player.enqueue(track) }.Compose(composectx)
+                                                ComposeResult.ok
+                                            }
+                                        }.Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+                } else {
+                    LazyVStack(spacing = 2.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            ForEach(sortedTracks) { track ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    TrackRow(track = track, player = player, context = sortedTracks).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }.Compose(composectx)
+                }
                 ComposeResult.ok
             }
         }
+    }
+
+    private val tileColumns: Array<GridItem>
+        get() = arrayOf(GridItem(GridItem.Size.adaptive(minimum = 138.0), spacing = 12.0))
+
+    private fun libraryTile(title: String, detail: String, track: Track?, action: () -> Unit): View {
+        return Button(action = action) { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                VStack(alignment = HorizontalAlignment.leading, spacing = 6.0) { ->
+                    ComposeBuilder { composectx: ComposeContext ->
+                        if (track != null) {
+                            ArtworkView(track = track, size = 112.0, corner = 8.0)
+                                .frame(maxWidth = Double.infinity).Compose(composectx)
+                        }
+                        Text(title)
+                            .font(Font.system(size = 13.0, weight = Font.Weight.semibold)).foregroundColor(Color.white).lineLimit(2).Compose(composectx)
+                        Text(detail)
+                            .font(Font.system(size = 11.0)).foregroundColor(Theme.secondaryText).lineLimit(1).Compose(composectx)
+                        ComposeResult.ok
+                    }
+                }
+                .frame(maxWidth = Double.infinity, alignment = Alignment.leading)
+                .padding(9.0)
+                .background(RoundedRectangle(cornerRadius = 10.0).fill(Theme.card)).Compose(composectx)
+                ComposeResult.ok
+            }
+        }
+        .buttonStyle(PlainButtonStyle.plain)
     }
 
     private fun setSort(mode: String, for_: String) {
@@ -761,17 +925,18 @@ internal class LibraryDetailView: View {
         .padding(Edge.Set.vertical, 4.0)
     }
 
-    private constructor(player: PlayerModel, scope: LibraryScope, tracks: Array<Track>, onBack: () -> Unit, stack: Array<LibraryPage> = arrayOf(), barHidden: Boolean = false, listSortRefresh: Dictionary<String, String> = dictionaryOf(), privatep: Nothing? = null) {
+    private constructor(player: PlayerModel, scope: LibraryScope, tracks: Array<Track>, showTiles: Binding<Boolean>, onBack: () -> Unit, stack: Array<LibraryPage> = arrayOf(), barHidden: Boolean = false, listSortRefresh: Dictionary<String, String> = dictionaryOf(), privatep: Nothing? = null) {
         this._player = skip.ui.Bindable(player)
         this.scope = scope
         this.tracks = tracks.sref()
+        this._showTiles = showTiles
         this.onBack = onBack
         this._stack = skip.ui.State(stack.sref())
         this._barHidden = skip.ui.State(barHidden)
         this._listSortRefresh = skip.ui.State(listSortRefresh.sref())
     }
 
-    constructor(player: PlayerModel, scope: LibraryScope, tracks: Array<Track>, onBack: () -> Unit): this(player = player, scope = scope, tracks = tracks, onBack = onBack, privatep = null) {
+    constructor(player: PlayerModel, scope: LibraryScope, tracks: Array<Track>, showTiles: Binding<Boolean>, onBack: () -> Unit): this(player = player, scope = scope, tracks = tracks, showTiles = showTiles, onBack = onBack, privatep = null) {
     }
 }
 

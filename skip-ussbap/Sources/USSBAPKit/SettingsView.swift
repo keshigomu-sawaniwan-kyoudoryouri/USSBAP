@@ -25,6 +25,11 @@ struct SettingsView: View {
                     showPlaybackSettings = true
                 }
 
+                MiniSectionLabel(text: "アプリ")
+                NeonRowButton(title: "アップデートを確認", detail: "GitHub Releases") {
+                    player.checkAppUpdate()
+                }
+
                 MiniSectionLabel(text: "バックアップ")
                 NeonRowButton(title: "バックアップを保存", detail: "設定とプレイリスト") {
                     player.exportBackup()

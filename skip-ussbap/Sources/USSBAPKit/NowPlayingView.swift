@@ -576,6 +576,22 @@ struct UpNextPanel: View {
     private func queueRow(index: Int, track: Track) -> some View {
         let isCurrent = index == player.queueCurrentIndex
         return HStack(spacing: 10) {
+            if index > player.queueCurrentIndex {
+                #if SKIP
+                ComposeView { _ in
+                    QueueReorderHandle { distance in moveQueueRow(index, distance: distance) }
+                }
+                .frame(width: 44, height: 44)
+                #else
+                Image(systemName: "line.3.horizontal")
+                    .frame(width: 44, height: 44)
+                    .gesture(DragGesture().onEnded { value in
+                        moveQueueRow(index, distance: Double(value.translation.height))
+                    })
+                #endif
+            } else {
+                Color.clear.frame(width: 44, height: 1)
+            }
             Button(action: { player.jumpToQueueItem(at: index) }) {
                 HStack(spacing: 12) {
                     ArtworkView(track: track, size: 40, corner: 3)
@@ -595,15 +611,6 @@ struct UpNextPanel: View {
             }
             .buttonStyle(.plain)
             if index > player.queueCurrentIndex {
-                Image(systemName: "line.3.horizontal")
-                    .foregroundColor(Theme.secondaryText)
-                    .frame(width: 28, height: 44)
-                    .accessibilityLabel("ドラッグで並べ替え")
-                    .gesture(DragGesture(minimumDistance: 12).onEnded { value in
-                        let rows = Int((value.translation.height / 60).rounded())
-                        let destination = min(max(index + rows, player.queueCurrentIndex + 1), player.queueIndices.last ?? index)
-                        player.moveQueueItem(from: index, to: destination)
-                    })
                 Menu {
                     if index > player.queueCurrentIndex + 1 {
                         Button("次に移動") {
@@ -626,6 +633,14 @@ struct UpNextPanel: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 60)
+    }
+
+    private func moveQueueRow(_ index: Int, distance: Double) {
+        let upcoming = player.queueIndices.filter { $0 > player.queueCurrentIndex }
+        guard let row = upcoming.firstIndex(of: index), !upcoming.isEmpty else { return }
+        let offset = Int((distance / 61.0).rounded())
+        let destination = min(max(row + offset, 0), upcoming.count - 1)
+        player.moveQueueItem(from: index, to: upcoming[destination])
     }
 
     @ViewBuilder
