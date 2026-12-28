@@ -243,7 +243,15 @@ public final class PlayerModel: ObservableObject {
         eqApplied || aiRestorationStatus == .active
     }
 
-    @Published private(set) var usbFormats: [String] = []
+    @Published private(set) var usbPermissionRequired = false
+
+    func requestUsbDirectPermission() { sharedPlayerBridge?.requestUsbDirectPermission() }
+    @Published private(set) var usbCapability = ""
+    @Published private(set) var usbDiagnostic = ""
+
+    public func didUpdateUSBDiagnostic(_ diagnostic: String) {
+        if usbDiagnostic != diagnostic { usbDiagnostic = diagnostic }
+    }
     @Published public var gaplessPreferred = false {
         didSet {
             if oldValue != gaplessPreferred { sharedPlayerBridge?.setGaplessPreferred(gaplessPreferred) }
@@ -251,10 +259,11 @@ public final class PlayerModel: ObservableObject {
     }
     private var syncingUSBPreference = false
 
-    public func didUpdateUSBPreference(enabled: Bool, formats: [String]) {
+    public func didUpdateUSBPreference(enabled: Bool, permissionRequired: Bool, capability: String) {
         syncingUSBPreference = true
         if usbBitPerfectEnabled != enabled { usbBitPerfectEnabled = enabled }
-        if usbFormats != formats { usbFormats = formats }
+        if usbPermissionRequired != permissionRequired { usbPermissionRequired = permissionRequired }
+        if usbCapability != capability { usbCapability = capability }
         syncingUSBPreference = false
     }
 

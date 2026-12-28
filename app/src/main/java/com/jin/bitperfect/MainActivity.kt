@@ -1,6 +1,10 @@
 package com.jin.bitperfect
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -85,8 +89,18 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
+    private val usbConnectionEvents = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            bridge.onUsbStateChanged()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        registerReceiver(usbConnectionEvents, IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        }, Context.RECEIVER_EXPORTED)
         initYouTubeStack()
         registerPlayerBridge(bridge)
         ArtworkCacheShared = USSBAPArtworkCache(this)
@@ -147,6 +161,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        bridge.onUsbStateChanged()
         bridge.attach(this) {
             playbackConnected = true
             bridge.pushPlayerState(force = true)
@@ -155,6 +170,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(usbConnectionEvents)
         if (USSBAPPlayerBridge.checkUpdatesHandler === checkUpdatesFromSettings) {
             USSBAPPlayerBridge.checkUpdatesHandler = null
         }

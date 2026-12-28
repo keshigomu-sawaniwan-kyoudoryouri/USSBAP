@@ -465,12 +465,12 @@ internal class PlaybackSettingsView: View {
                         .tracking(0.8)
                         .foregroundColor(Theme.secondaryText).Compose(composectx)
 
-                    Text(if (player.usbBitPerfectEnabled) "USB BIT-PERFECT 優先" else "SYSTEM AUDIO ROUTE")
+                    Text(if (player.usbBitPerfectEnabled) "USB DIRECT 優先" else "SYSTEM AUDIO ROUTE")
                         .font(Font.system(size = 18.0, weight = Font.Weight.bold, design = Font.Design.monospaced))
                         .foregroundColor(Color.white)
                         .padding(Edge.Set.top, 2.0).Compose(composectx)
 
-                    Text(LocalizedStringKey(stringLiteral = "対応USB DACと形式が一致するステレオのロスレス音源で有効。次の曲から適用します。"))
+                    Text(LocalizedStringKey(stringLiteral = "アプリがUSB DACを占有し、対応するステレオのFLAC・WAV・ALACを直接出力します。許可後に曲を選び直してください。"))
                         .font(Font.system(size = 11.0))
                         .foregroundColor(Theme.secondaryText)
                         .padding(Edge.Set.top, 2.0).Compose(composectx)
@@ -480,21 +480,18 @@ internal class PlaybackSettingsView: View {
                         .frame(height = 1.0)
                         .padding(Edge.Set.vertical, 10.0).Compose(composectx)
 
-                    Toggle(LocalizedStringKey(stringLiteral = "USB DACのビットパーフェクト出力"), isOn = Binding({ _player.wrappedValue.usbBitPerfectEnabled }, { it -> _player.wrappedValue.usbBitPerfectEnabled = it }))
+                    Toggle(LocalizedStringKey(stringLiteral = "USB DACを直接制御（排他）"), isOn = Binding({ _player.wrappedValue.usbBitPerfectEnabled }, { it -> _player.wrappedValue.usbBitPerfectEnabled = it }))
                         .tint(Theme.accent).Compose(composectx)
                     infoRow("デバイス", player.outputDetail).Compose(composectx)
-                    if (!player.usbFormats.isEmpty) {
-                        DisclosureGroup(LocalizedStringKey(stringLiteral = "DACが対応するビットパーフェクト形式")) { ->
-                            ComposeBuilder { composectx: ComposeContext ->
-                                ForEach(player.usbFormats, id = { it }) { format ->
-                                    ComposeBuilder { composectx: ComposeContext ->
-                                        Text(format).font(Font.system(size = 11.0)).foregroundColor(Theme.secondaryText).Compose(composectx)
-                                        ComposeResult.ok
-                                    }
-                                }.Compose(composectx)
-                                ComposeResult.ok
-                            }
-                        }.Compose(composectx)
+                    if (!player.usbCapability.isEmpty) {
+                        Text(player.usbCapability)
+                            .font(Font.system(size = 11.0))
+                            .foregroundColor(Theme.secondaryText)
+                            .padding(Edge.Set.vertical, 4.0).Compose(composectx)
+                    }
+                    if (player.usbPermissionRequired) {
+                        Button(LocalizedStringKey(stringLiteral = "USB DACへのアクセスを許可")) { -> player.requestUsbDirectPermission() }
+                            .foregroundColor(Theme.accent).Compose(composectx)
                     }
                     infoRow("ACTIVE ROUTE", player.activeRouteText.uppercased()).Compose(composectx)
                     if (player.current != null && player.routeLine.contains("BIT-PERFECT")) {
@@ -505,8 +502,8 @@ internal class PlaybackSettingsView: View {
                         infoRow("音源", "${track.sampleRateText} / ${track.bitDepthText}").Compose(composectx)
                     }
                     infoRow("出力レート", player.outputRateText).Compose(composectx)
-                    if (player.routeLine.contains("FORMAT UNAVAILABLE")) {
-                        Text(LocalizedStringKey(stringLiteral = "このDACと音源の形式ではビットパーフェクト出力を開始できません。"))
+                    if (!player.usbDiagnostic.isEmpty) {
+                        Text(player.usbDiagnostic)
                             .font(Font.system(size = 10.0))
                             .foregroundColor(Theme.secondaryText).Compose(composectx)
                     }
@@ -985,7 +982,7 @@ EQ はサンプル値を変更するため、オンの間はビットパーフ�
 
 YouTube ログイン Cookie は端末内の暗号化ストレージに保存し、YouTube Music のログイン確認・アカウント依存コンテンツ（高く評価した曲 / アカウントのミックス / パーソナライズフィード）の取得にのみ使用します。未ログイン時はアカウント向けリクエストを送信しません。""").Compose(composectx)
 
-                    disclosureSection("6. iOS 版との違い", """iOS 版の EQ はローカルとストリーミングの両方で使えますが、Android 版の DSP / EQ はストリーミング / 圧縮音源が対象です。対応USB DACでは、再生設定からAndroidのビットパーフェクト出力を優先できます。""").Compose(composectx)
+                    disclosureSection("6. iOS 版との違い", """iOS 版の EQ はローカルとストリーミングの両方で使えますが、Android 版の DSP / EQ はストリーミング / 圧縮音源が対象です。対応USB DACでは、再生設定からUSB DACへの直接出力を優先できます。""").Compose(composectx)
 
                     Text(LocalizedStringKey(stringLiteral = "ソースコードと NOTICE: https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP"))
                         .font(Font.system(size = 10.0))

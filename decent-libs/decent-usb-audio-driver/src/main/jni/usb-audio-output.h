@@ -73,8 +73,10 @@ struct UsbAudioContext {
     int32_t bytesPerSample;
     int32_t bytesPerFrame;
     int32_t maxPacketSize;
-    /** Isochronous packet periods per second: 8000 (high speed) or 1000 (full speed). */
+    /** Isochronous service intervals per second, accounting for bInterval. */
     int32_t packetsPerSecond;
+    int32_t feedbackBaseRate;
+    int32_t maxUrbsInFlight;
 
     std::atomic<bool> running;
 
@@ -83,6 +85,7 @@ struct UsbAudioContext {
     int32_t transferBufferCapacity;
 
     int64_t framesWritten;
+    int64_t framesCompleted;
     bool interfaceClaimed;
 
     // ── Ring buffer ─────────────────────────────────────────────

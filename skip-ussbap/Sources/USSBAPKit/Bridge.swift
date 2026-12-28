@@ -200,6 +200,9 @@ open class PlayerBridge {
     open func setUsbBitPerfectEnabled(_ enabled: Bool) {
     }
 
+    open func requestUsbDirectPermission() {
+    }
+
     open func setAIEnabled(_ enabled: Bool) {
     }
 

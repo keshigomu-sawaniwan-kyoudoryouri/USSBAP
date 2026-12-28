@@ -19,8 +19,8 @@ android {
         applicationId = "com.jin.bitperfect"
         minSdk = 34
         targetSdk = 35
-        versionCode = 29
-        versionName = "1.8.9"
+        versionCode = 30
+        versionName = "1.8.10"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -81,6 +81,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":decent-usb-audio-driver"))
     implementation(project(":innertube"))
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")

@@ -705,13 +705,37 @@ class PlayerModel: ObservableObject {
     internal val dspEnabled: Boolean
         get() = eqApplied || aiRestorationStatus == AIRestorationStatus.active
 
-    internal var usbFormats: Array<String>
-        get() = _usbFormats.wrappedValue.sref({ this.usbFormats = it })
+    internal var usbPermissionRequired: Boolean
+        get() = _usbPermissionRequired.wrappedValue
         private set(newValue) {
             objectWillChange.send()
-            _usbFormats.wrappedValue = newValue.sref()
+            _usbPermissionRequired.wrappedValue = newValue
         }
-    internal var _usbFormats: skip.model.Published<Array<String>> = skip.model.Published(arrayOf())
+    internal var _usbPermissionRequired: skip.model.Published<Boolean> = skip.model.Published(false)
+
+    internal fun requestUsbDirectPermission() {
+        sharedPlayerBridge?.requestUsbDirectPermission()
+    }
+    internal var usbCapability: String
+        get() = _usbCapability.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _usbCapability.wrappedValue = newValue
+        }
+    internal var _usbCapability: skip.model.Published<String> = skip.model.Published("")
+    internal var usbDiagnostic: String
+        get() = _usbDiagnostic.wrappedValue
+        private set(newValue) {
+            objectWillChange.send()
+            _usbDiagnostic.wrappedValue = newValue
+        }
+    internal var _usbDiagnostic: skip.model.Published<String> = skip.model.Published("")
+
+    fun didUpdateUSBDiagnostic(diagnostic: String) {
+        if (usbDiagnostic != diagnostic) {
+            usbDiagnostic = diagnostic
+        }
+    }
     var gaplessPreferred: Boolean
         get() = _gaplessPreferred.wrappedValue
         set(newValue) {
@@ -727,13 +751,16 @@ class PlayerModel: ObservableObject {
     var _gaplessPreferred: skip.model.Published<Boolean> = skip.model.Published(false)
     private var syncingUSBPreference = false
 
-    fun didUpdateUSBPreference(enabled: Boolean, formats: Array<String>) {
+    fun didUpdateUSBPreference(enabled: Boolean, permissionRequired: Boolean, capability: String) {
         syncingUSBPreference = true
         if (usbBitPerfectEnabled != enabled) {
             usbBitPerfectEnabled = enabled
         }
-        if (usbFormats != formats) {
-            usbFormats = formats
+        if (usbPermissionRequired != permissionRequired) {
+            usbPermissionRequired = permissionRequired
+        }
+        if (usbCapability != capability) {
+            usbCapability = capability
         }
         syncingUSBPreference = false
     }

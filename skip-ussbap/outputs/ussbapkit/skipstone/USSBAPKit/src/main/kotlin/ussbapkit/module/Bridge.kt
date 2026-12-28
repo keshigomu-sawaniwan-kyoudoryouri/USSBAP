@@ -161,6 +161,8 @@ open class PlayerBridge {
 
     open fun setUsbBitPerfectEnabled(enabled: Boolean) = Unit
 
+    open fun requestUsbDirectPermission() = Unit
+
     open fun setAIEnabled(enabled: Boolean) = Unit
 
     open fun setAIStrength(strength: Double) = Unit

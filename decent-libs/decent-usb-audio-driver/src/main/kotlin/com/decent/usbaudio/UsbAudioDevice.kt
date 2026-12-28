@@ -34,6 +34,7 @@ class UsbAudioDevice private constructor(private val context: Context) {
     private var connection: UsbDeviceConnection? = null
     private var currentDevice: UsbDevice? = null
     private var claimedInterface: UsbInterface? = null
+    private var claimedControlInterface: UsbInterface? = null
     private var activeAltSetting: Int = 0
 
     companion object {
@@ -158,6 +159,9 @@ class UsbAudioDevice private constructor(private val context: Context) {
             return null
         }
 
+        connection = conn
+        currentDevice = device
+
         // Find the AudioStreaming interface that has an isochronous OUT
         // endpoint. Composite DACs (e.g. KTMicro Chu2 DSP) expose a capture
         // AudioStreaming interface first; taking the first interface with any
@@ -216,7 +220,7 @@ class UsbAudioDevice private constructor(private val context: Context) {
 
         if (streamingInterface == null || endpointOut < 0) {
             Log.e(TAG, "No suitable AudioStreaming interface/endpoint found")
-            conn.close()
+            closeDevice()
             return null
         }
 
@@ -227,6 +231,7 @@ class UsbAudioDevice private constructor(private val context: Context) {
 
         if (controlInterface != null) {
             val claimed = conn.claimInterface(controlInterface, true)
+            if (claimed) claimedControlInterface = controlInterface
             Log.i(TAG, "Claimed AudioControl interface ${controlInterface.id} force=true: $claimed")
         }
 
@@ -238,7 +243,7 @@ class UsbAudioDevice private constructor(private val context: Context) {
                 "(alt=${streamingInterface.alternateSetting}, endpoints=${streamingInterface.endpointCount})")
         if (!claimed) {
             Log.e(TAG, "Failed to claim streaming interface — kernel driver may still be active")
-            conn.close()
+            closeDevice()
             return null
         }
         claimedInterface = streamingInterface
@@ -247,7 +252,7 @@ class UsbAudioDevice private constructor(private val context: Context) {
         val zeroAlt = (0 until device.interfaceCount)
                 .map { device.getInterface(it) }
                 .firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_AUDIO &&
-                        it.interfaceSubclass == 2 && it.alternateSetting == 0 }
+                        it.interfaceSubclass == 2 && it.id == streamingInterface.id && it.alternateSetting == 0 }
         if (zeroAlt != null) {
             conn.setInterface(zeroAlt)
             Log.i(TAG, "Reset streaming to alt=0 (zero-bandwidth)")
@@ -270,9 +275,6 @@ class UsbAudioDevice private constructor(private val context: Context) {
                 "iface=$interfaceId, epOut=0x${endpointOut.toString(16)}, " +
                 "epFb=0x${endpointFeedback.toString(16)}, " +
                 "maxPacket=$maxPacketSize, altSettings=$altSettingCount")
-
-        connection = conn
-        currentDevice = device
 
         // Auto-detect Clock Source ID and best alt setting from USB descriptors
         val clockSourceId = parseClockSourceId(conn)
@@ -556,6 +558,8 @@ class UsbAudioDevice private constructor(private val context: Context) {
             connection?.releaseInterface(iface)
             claimedInterface = null
         }
+        claimedControlInterface?.let { connection?.releaseInterface(it) }
+        claimedControlInterface = null
         connection?.close()
         connection = null
         currentDevice = null

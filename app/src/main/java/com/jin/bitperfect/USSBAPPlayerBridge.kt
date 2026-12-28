@@ -2,7 +2,6 @@ package com.jin.bitperfect
 
 import android.content.Context
 import android.content.Intent
-import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -56,9 +55,8 @@ import java.util.concurrent.Executors
  * Kotlin-side [PlayerBridge] implementation. It adapts the transpiled SwiftUI
  * UI (USSBAPKit) to the existing Android playback engine: MediaController →
  * AudioPlaybackService, LibraryDB, PlaylistStore, YtStreamHelper,
- * YtSearchHelper, SecureDownloadManager and LyricsFetcher. The raw UAC2
- * bit-perfect HAL was removed; the USB jack and DAC detection stay available
- * through [UsbAudioDetect].
+ * YtSearchHelper, SecureDownloadManager and LyricsFetcher.
+ * The playback service owns the direct USB audio stream.
  */
 class USSBAPPlayerBridge private constructor(private val context: Context) : PlayerBridge() {
 
@@ -2125,7 +2123,19 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     // ------------------------------------------------------------------
 
     override fun setUsbBitPerfectEnabled(enabled: Boolean) {
-        UsbOutputPreferences.setEnabled(context, UsbOutputPreferences.connectedDevice(context), enabled)
+        val device = UsbOutputPreferences.connectedDevice(context)
+        UsbOutputPreferences.setEnabled(context, device, enabled)
+        if (enabled) requestUsbDirectPermission()
+        else UsbOutputPreferences.resumeOnSystemOutput?.invoke()
+        onUsbStateChanged()
+    }
+
+    override fun requestUsbDirectPermission() {
+        val device = UsbOutputPreferences.connectedDevice(context) ?: return
+        UsbOutputPreferences.requestPermission(context, device) { granted ->
+            if (!granted) toast("USB DACへのアクセスが許可されていません")
+            onUsbStateChanged()
+        }
     }
 
     override fun setGaplessPreferred(enabled: Boolean) {
@@ -2292,55 +2302,30 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     }
 
     private fun pushOutputInfo() {
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val usbOutput = try {
-            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
-                it.type == android.media.AudioDeviceInfo.TYPE_USB_DEVICE ||
-                    it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET ||
-                    it.type == android.media.AudioDeviceInfo.TYPE_USB_ACCESSORY
-            }
-        } catch (_: Throwable) { null }
-        val usbConnected = usbOutput != null || try {
-            UsbAudioDetect.isConnected(context)
-        } catch (_: Throwable) { false }
-        val deviceName: String? = usbOutput?.productName?.trim()?.toString()?.takeIf { it.isNotEmpty() }
-            ?: BitPerfectStatus.deviceName.takeIf { it.isNotEmpty() }
-        val title = "OUTPUT"
-        val detail = when {
-            usbConnected && deviceName != null -> deviceName
-            usbConnected -> "USB DAC"
-            else -> "SPEAKER"
-        }
+        val usbOutput = UsbOutputPreferences.connectedDevice(context)
+        val deviceName = usbOutput?.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        val detail = deviceName ?: if (usbOutput != null) "USB DAC" else "Androidの標準出力"
         val line = when {
-            usbOutput != null && BitPerfectStatus.isActive -> "USB · BIT-PERFECT"
-            usbOutput != null && BitPerfectStatus.mode.contains("FORMAT UNAVAILABLE") ->
-                "USB · SYSTEM MIXER (FORMAT UNAVAILABLE)"
-            usbConnected -> "USB · SYSTEM MIXER"
+            usbOutput != null && BitPerfectStatus.isActive -> "USB DIRECT · BIT-PERFECT"
             else -> "SYSTEM OUTPUT"
         }
-        val rate = BitPerfectStatus.sampleRate.takeIf { it > 0 }?.toDouble()
-            ?: usbOutput?.sampleRates?.maxOrNull()?.takeIf { it > 0 }?.toDouble()
-            ?: 48000.0
-        PlayerModel.shared.didUpdateOutput(title = title, detail = detail, line = line, rate = rate, usesPlayerItem = false)
+        // The DAC's advertised maximum is a capability, not the current rate.
+        val rate = BitPerfectStatus.sampleRate.takeIf { it > 0 }?.toDouble() ?: 0.0
+        PlayerModel.shared.didUpdateOutput(title = "OUTPUT", detail = detail, line = line, rate = rate, usesPlayerItem = false)
+        PlayerModel.shared.didUpdateUSBDiagnostic(BitPerfectStatus.usbDiagnostic)
     }
 
     private fun pushUSBPreference() {
         val device = UsbOutputPreferences.connectedDevice(context)
-        val am = context.getSystemService(AudioManager::class.java)
-        val formats = if (device != null) runCatching {
-            am?.getSupportedMixerAttributes(device).orEmpty()
-                .filter { it.mixerBehavior == android.media.AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }
-                .map {
-                    val bits = when (it.format.encoding) {
-                        android.media.AudioFormat.ENCODING_PCM_16BIT -> "16 bit"
-                        android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> "24 bit"
-                        android.media.AudioFormat.ENCODING_PCM_32BIT -> "32 bit"
-                        else -> "PCM"
-                    }
-                    "${it.format.sampleRate / 1000.0} kHz / $bits / ${it.format.channelCount} ch"
-                }.distinct()
-        }.getOrDefault(emptyList()) else emptyList()
-        PlayerModel.shared.didUpdateUSBPreference(UsbOutputPreferences.isEnabled(context, device), skip.lib.Array(formats))
+        val permissionRequired = device != null && !UsbOutputPreferences.hasPermission(context, device)
+        val capability = when {
+            device == null -> "USBオーディオ出力機器を接続してください。"
+            !permissionRequired -> "USBアクセスは許可済みです。対応形式は再生時に確認します。"
+            else -> "USB DACを直接制御するには、アクセスを許可してください。"
+        }
+        PlayerModel.shared.didUpdateUSBPreference(
+            UsbOutputPreferences.isEnabled(context, device), permissionRequired, capability,
+        )
     }
 
     /** Call from USB attach/detach receivers to keep the SIGNAL DECK fresh. */

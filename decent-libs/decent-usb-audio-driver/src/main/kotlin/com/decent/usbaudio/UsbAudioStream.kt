@@ -74,6 +74,10 @@ class UsbAudioStream(
     val framesWritten: Long
         get() = if (nativeHandle != 0L) nativeGetFramesWritten(nativeHandle) else 0L
 
+    /** Source frames acknowledged by completed USB OUT packets. */
+    val framesCompleted: Long
+        get() = if (nativeHandle != 0L) nativeGetFramesCompleted(nativeHandle) else 0L
+
     /**
      * Select alternate setting on the USB streaming interface.
      * This determines the active format (bit depth) of the endpoint.
@@ -206,6 +210,7 @@ class UsbAudioStream(
     private external fun nativeUsbAudioDestroy(handle: Long)
     private external fun nativeIsRunning(handle: Long): Boolean
     private external fun nativeGetFramesWritten(handle: Long): Long
+    private external fun nativeGetFramesCompleted(handle: Long): Long
 
     companion object {
         private const val TAG = "UsbAudioStream"

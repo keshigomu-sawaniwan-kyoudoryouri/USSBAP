@@ -25,8 +25,14 @@ Android 14 以降の arm64 端末向けです。GitHub Releases の Assets か�
 ## 音質と出力
 
 - **AI DAU・EQ** — 対応する圧縮音源の高域補正と EQ を再生設定から調整できます。AI DAU の動作中は、推論時間の平均と完了回数が表示されます。
-- **USB ビットパーフェクト** — 「再生設定 → OUTPUT」で DAC ごとに優先設定を保存できます。対応 DAC とステレオ FLAC・WAV・ALAC の PCM 形式が一致する場合に Android のビットパーフェクト経路を要求します。条件を満たさない場合はシステムミキサーを使い、再生中に USB 出力が停止した場合は最後に再生した位置から標準出力での再開を試みます。
+- **USB ビットパーフェクト** — 「再生設定 → OUTPUT → USB DACを直接制御（排他）」でDACごとに設定できます。対応するステレオのFLAC・WAV・ALACでは、音源のサンプルレートと整数PCMを維持してDACに直接送信します。形式が合わない場合や転送が中断した場合は、標準出力に切り替えて理由を表示します。
 - **ギャップレス優先** — 標準出力で対応するローカル曲が続くときに、次の曲を先読みします。USB ビットパーフェクトおよび ALAC・DSD の専用再生経路は対象外です。DSD は PCM に変換して再生します。
+
+### USB接続時の許可と対応の確認
+
+DACを接続して直接出力をオンにすると、AndroidのUSBアクセス許可ダイアログが開きます。許可したあとで曲を選び直してください。アプリがDACのUSBオーディオインターフェースを占有し、等時転送でPCMを送ります。転送中は「USB DIRECT · BIT-PERFECT」を表示します。この経路ではAndroidのメディア音量とEQは適用されません。音量はDAC側で調整してください。
+
+- [Android Developers: USB Hostのアクセス許可](https://developer.android.com/develop/connectivity/usb/host)
 
 ## アーキテクチャ
 
@@ -47,12 +53,12 @@ app/                             Android ホスト
 
 - UI 変更は `skip-ussbap/Sources/USSBAPKit` の Swift を編集し、Skip で再トランスパイルして `USSBAPKit` を mavenLocal に公開 → アプリをビルドします。
 - SkipUI ランタイムには動作パッチを適用しています（SF Symbol → Material アイコンのマップ、`ScrollView`/`LazyVStack` の scrollTo anchor 対応など）。パッチ済みファイルは `skip-ussbap/outputs/` に同梱しています。
-- USB出力はAndroidのオーディオ経路を使います。SIGNAL DECKにシステムミキサーまたはUSBのビットパーフェクト経路を表示します。
+- SIGNAL DECKにアプリの出力経路と再生中のサンプルレートを表示します。
 
 ## 必要環境
 
 - Android 14（API 34）以降の端末。`minSdk` 34 / `targetSdk` 35 / `compileSdk` 36。
-- ビルド環境: JDK 17、Android SDK（36）、Kotlin / Compose。
+- ビルド環境: JDK 17、Android SDK（35・36）、NDK 26.1.10909125、CMake 3.22.1、Kotlin / Compose。
 - UI をソースから再トランスパイルする場合: [Skip](https://skip.tools)（skip.tools / skip-lib / skip-ui / skip-foundation / skip-model）の環境。UI の変更が不要であれば、同梱のトランスパイル済み `USSBAPKit` をそのまま mavenLocal に公開してビルドできます（下記参照）。
 
 ## ビルド
@@ -89,6 +95,6 @@ YouTube からダウンロードした音源は `files/protected_media/` 配下�
 
 USSBAP 本体は **GNU General Public License v3.0 (GPL-3.0)** で公開します。ソースコードは [GitHub](https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP) にあります。ライセンス全文は `LICENSE`、第三者ソフトウェアの一覧と著作権表示は `THIRD_PARTY_NOTICES.md`、各ライセンス全文は `licenses/` にあります。アプリ内では **設定 → ライセンス / NOTICE** からも確認できます。
 
-プロジェクトには AndroidX / Media3、NewPipe Extractor、OkHttp、FFmpegKit Maintained、yt-dlp Android、ONNX Runtime、Chaquopy、Skip（skip.tools）、Decent USB Audio（ dac-probe / 履歴コード）などを使用しています。各ライブラリのライセンスと配布条件に従ってください。
+プロジェクトには AndroidX / Media3、NewPipe Extractor、OkHttp、FFmpegKit Maintained、yt-dlp Android、ONNX Runtime、Chaquopy、Skip（skip.tools）、Decent USB Audio（USB直接出力）などを使用しています。各ライブラリのライセンスと配布条件に従ってください。
 
 APK やソース一式を配布する前に、`app/src/main/res/values/strings.xml` の `app_source_url`、`THIRD_PARTY_NOTICES.md`、`NOTICE` に書かれた GitHub のプレースホルダーURLを実際のリポジトリURLへ置き換えてください。

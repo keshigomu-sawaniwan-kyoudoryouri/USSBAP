@@ -299,12 +299,12 @@ struct PlaybackSettingsView: View {
                 .tracking(0.8)
                 .foregroundColor(Theme.secondaryText)
 
-            Text(player.usbBitPerfectEnabled ? "USB BIT-PERFECT 優先" : "SYSTEM AUDIO ROUTE")
+            Text(player.usbBitPerfectEnabled ? "USB DIRECT 優先" : "SYSTEM AUDIO ROUTE")
                 .font(.system(size: 18, weight: .bold, design: .monospaced))
                 .foregroundColor(.white)
                 .padding(.top, 2)
 
-            Text("対応USB DACと形式が一致するステレオのロスレス音源で有効。次の曲から適用します。")
+            Text("アプリがUSB DACを占有し、対応するステレオのFLAC・WAV・ALACを直接出力します。許可後に曲を選び直してください。")
                 .font(.system(size: 11))
                 .foregroundColor(Theme.secondaryText)
                 .padding(.top, 2)
@@ -314,15 +314,18 @@ struct PlaybackSettingsView: View {
                 .frame(height: 1)
                 .padding(.vertical, 10)
 
-            Toggle("USB DACのビットパーフェクト出力", isOn: $player.usbBitPerfectEnabled)
+            Toggle("USB DACを直接制御（排他）", isOn: $player.usbBitPerfectEnabled)
                 .tint(Theme.accent)
             infoRow("デバイス", player.outputDetail)
-            if !player.usbFormats.isEmpty {
-                DisclosureGroup("DACが対応するビットパーフェクト形式") {
-                    ForEach(player.usbFormats, id: \.self) { format in
-                        Text(format).font(.system(size: 11)).foregroundColor(Theme.secondaryText)
-                    }
-                }
+            if !player.usbCapability.isEmpty {
+                Text(player.usbCapability)
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.secondaryText)
+                    .padding(.vertical, 4)
+            }
+            if player.usbPermissionRequired {
+                Button("USB DACへのアクセスを許可") { player.requestUsbDirectPermission() }
+                    .foregroundColor(Theme.accent)
             }
             infoRow("ACTIVE ROUTE", player.activeRouteText.uppercased())
             if player.current != nil && player.routeLine.contains("BIT-PERFECT") {
@@ -333,8 +336,8 @@ struct PlaybackSettingsView: View {
                 infoRow("音源", "\(track.sampleRateText) / \(track.bitDepthText)")
             }
             infoRow("出力レート", player.outputRateText)
-            if player.routeLine.contains("FORMAT UNAVAILABLE") {
-                Text("このDACと音源の形式ではビットパーフェクト出力を開始できません。")
+            if !player.usbDiagnostic.isEmpty {
+                Text(player.usbDiagnostic)
                     .font(.system(size: 10))
                     .foregroundColor(Theme.secondaryText)
             }
@@ -718,7 +721,7 @@ struct LicensesView: View {
             """)
 
             disclosureSection("6. iOS 版との違い", """
-            iOS 版の EQ はローカルとストリーミングの両方で使えますが、Android 版の DSP / EQ はストリーミング / 圧縮音源が対象です。対応USB DACでは、再生設定からAndroidのビットパーフェクト出力を優先できます。
+            iOS 版の EQ はローカルとストリーミングの両方で使えますが、Android 版の DSP / EQ はストリーミング / 圧縮音源が対象です。対応USB DACでは、再生設定からUSB DACへの直接出力を優先できます。
             """)
 
             Text("ソースコードと NOTICE: https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP")
