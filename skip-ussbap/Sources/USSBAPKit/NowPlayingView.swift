@@ -360,6 +360,9 @@ enum UpNextTab: String, CaseIterable, Identifiable {
 /// now playing bar, the queue / lyrics tabs, and either the queue list or
 /// fetched lyrics (synced LRC when available).
 struct UpNextPanel: View {
+    @State private var queueDragIndex: Int?
+    @State private var queueDragDistance: Double = 0
+
     @ObservedObject var player: PlayerModel
     @Binding var tab: UpNextTab
     let onClose: () -> Void
@@ -555,16 +558,21 @@ struct UpNextPanel: View {
                     ForEach(Array(player.queueTracks.enumerated()), id: \.offset) { offset, track in
                         if offset < player.queueIndices.count {
                             let index = player.queueIndices[offset]
-                            if index == player.queueCurrentIndex || index == player.queueCurrentIndex + 1 {
-                                Text(index == player.queueCurrentIndex ? "現在再生中" : "次に再生")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(Theme.accent)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 16)
-                                    .padding(.top, 8)
+                            let dragIndex = queueDragIndex ?? -1
+                            let target = dragIndex >= 0 ? queueDestination(dragIndex, distance: queueDragDistance) : -1
+                            let markerAbove = target == index && dragIndex > index
+                            let markerBelow = target == index && dragIndex < index
+                            VStack(spacing: 0) {
+                                queueRow(index: index, track: track)
+                                    .background(queueDragIndex == index ? Theme.cardElevated : Color.clear)
+                                    .offset(y: queueDragIndex == index ? CGFloat(queueDragDistance) : 0.0)
+                                Rectangle().fill(markerBelow ? Theme.accent : Theme.hairline)
+                                    .frame(height: 1).padding(.leading, markerBelow ? 16.0 : 68.0)
                             }
-                            queueRow(index: index, track: track)
-                            Rectangle().fill(Theme.hairline).frame(height: 1).padding(.leading, 68)
+                            .overlay(alignment: .top) {
+                                if markerAbove { Rectangle().fill(Theme.accent).frame(height: 2).padding(.horizontal, 16) }
+                            }
+                            .zIndex(queueDragIndex == index ? 1.0 : 0.0)
                         }
                     }
                 }
@@ -579,7 +587,14 @@ struct UpNextPanel: View {
             if index > player.queueCurrentIndex {
                 #if SKIP
                 ComposeView { _ in
-                    QueueReorderHandle { distance in moveQueueRow(index, distance: distance) }
+                    QueueReorderHandle(onMove: { distance in
+                        queueDragIndex = index
+                        queueDragDistance = distance
+                    }, onFinish: { dropped in
+                        if dropped { moveQueueRow(index, distance: queueDragDistance) }
+                        queueDragIndex = nil
+                        queueDragDistance = 0
+                    })
                 }
                 .frame(width: 44, height: 44)
                 #else
@@ -635,12 +650,17 @@ struct UpNextPanel: View {
         .frame(height: 60)
     }
 
-    private func moveQueueRow(_ index: Int, distance: Double) {
+    private func queueDestination(_ index: Int, distance: Double) -> Int {
         let upcoming = player.queueIndices.filter { $0 > player.queueCurrentIndex }
-        guard let row = upcoming.firstIndex(of: index), !upcoming.isEmpty else { return }
+        guard let row = upcoming.firstIndex(of: index) else { return index }
         let offset = Int((distance / 61.0).rounded())
         let destination = min(max(row + offset, 0), upcoming.count - 1)
-        player.moveQueueItem(from: index, to: upcoming[destination])
+        return upcoming[destination]
+    }
+
+    private func moveQueueRow(_ index: Int, distance: Double) {
+        let destination = queueDestination(index, distance: distance)
+        if destination != index { player.moveQueueItem(from: index, to: destination) }
     }
 
     @ViewBuilder

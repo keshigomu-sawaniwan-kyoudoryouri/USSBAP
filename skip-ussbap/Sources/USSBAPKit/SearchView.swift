@@ -406,6 +406,14 @@ struct SearchView: View {
                 } else {
                     Button("すべて再生") { player.playAccountPreview(startingAt: 0) }
                         .foregroundColor(Theme.accent)
+                    if !player.accountPreview.isEmpty {
+                        Button("プレイリストに保存") {
+                            player.confirmPlaylistImport(PlaylistImportRequest(
+                                sourceID: "catalog:" + item.id, title: item.title, videos: player.accountPreview
+                            ), download: false)
+                        }
+                        .foregroundColor(Theme.accent)
+                    }
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             ForEach(Array(player.accountPreview.enumerated()), id: \.offset) { index, track in

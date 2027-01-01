@@ -520,6 +520,19 @@ internal fun UpNextTab(rawValue: String): UpNextTab? = UpNextTab.init(rawValue =
 /// now playing bar, the queue / lyrics tabs, and either the queue list or
 /// fetched lyrics (synced LRC when available).
 internal class UpNextPanel: View {
+    private var queueDragIndex: Int?
+        get() = _queueDragIndex.wrappedValue
+        set(newValue) {
+            _queueDragIndex.wrappedValue = newValue
+        }
+    private var _queueDragIndex: skip.ui.State<Int?> = skip.ui.State(null)
+    private var queueDragDistance: Double
+        get() = _queueDragDistance.wrappedValue
+        set(newValue) {
+            _queueDragDistance.wrappedValue = newValue
+        }
+    private var _queueDragDistance: skip.ui.State<Double>
+
     internal var player: PlayerModel
         get() = _player.wrappedValue
         set(newValue) {
@@ -592,6 +605,12 @@ internal class UpNextPanel: View {
     @Composable
     @Suppress("UNCHECKED_CAST")
     override fun Evaluate(context: ComposeContext, options: Int): kotlin.collections.List<Renderable> {
+        val rememberedqueueDragIndex by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Int?>, Any>) { mutableStateOf(_queueDragIndex) }
+        _queueDragIndex = rememberedqueueDragIndex
+
+        val rememberedqueueDragDistance by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Double>, Any>) { mutableStateOf(_queueDragDistance) }
+        _queueDragDistance = rememberedqueueDragDistance
+
         val rememberedfollowsLyrics by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_followsLyrics) }
         _followsLyrics = rememberedfollowsLyrics
 
@@ -796,16 +815,29 @@ internal class UpNextPanel: View {
                                         ComposeBuilder { composectx: ComposeContext ->
                                             if (offset < player.queueIndices.count) {
                                                 val index = player.queueIndices[offset]
-                                                if (index == player.queueCurrentIndex || index == player.queueCurrentIndex + 1) {
-                                                    Text(if (index == player.queueCurrentIndex) "現在再生中" else "次に再生")
-                                                        .font(Font.system(size = 12.0, weight = Font.Weight.bold))
-                                                        .foregroundColor(Theme.accent)
-                                                        .frame(maxWidth = Double.infinity, alignment = Alignment.leading)
-                                                        .padding(Edge.Set.horizontal, 16.0)
-                                                        .padding(Edge.Set.top, 8.0).Compose(composectx)
+                                                val dragIndex = queueDragIndex ?: -1
+                                                val target = if (dragIndex >= 0) queueDestination(dragIndex, distance = queueDragDistance) else -1
+                                                val markerAbove = target == index && dragIndex > index
+                                                val markerBelow = target == index && dragIndex < index
+                                                VStack(spacing = 0.0) { ->
+                                                    ComposeBuilder { composectx: ComposeContext ->
+                                                        queueRow(index = index, track = track)
+                                                            .background(if (queueDragIndex == index) Theme.cardElevated else Color.clear)
+                                                            .offset(y = if (queueDragIndex == index) Double(queueDragDistance) else 0.0).Compose(composectx)
+                                                        Rectangle().fill(if (markerBelow) Theme.accent else Theme.hairline)
+                                                            .frame(height = 1.0).padding(Edge.Set.leading, if (markerBelow) 16.0 else 68.0).Compose(composectx)
+                                                        ComposeResult.ok
+                                                    }
                                                 }
-                                                queueRow(index = index, track = track).Compose(composectx)
-                                                Rectangle().fill(Theme.hairline).frame(height = 1.0).padding(Edge.Set.leading, 68.0).Compose(composectx)
+                                                .overlay(alignment = Alignment.top) { ->
+                                                    ComposeBuilder { composectx: ComposeContext ->
+                                                        if (markerAbove) {
+                                                            Rectangle().fill(Theme.accent).frame(height = 2.0).padding(Edge.Set.horizontal, 16.0).Compose(composectx)
+                                                        }
+                                                        ComposeResult.ok
+                                                    }
+                                                }
+                                                .zIndex(if (queueDragIndex == index) 1.0 else 0.0).Compose(composectx)
                                             }
                                             ComposeResult.ok
                                         }
@@ -828,7 +860,16 @@ internal class UpNextPanel: View {
             ComposeBuilder { composectx: ComposeContext ->
                 if (index > player.queueCurrentIndex) {
                     ComposeView { _ ->
-                        QueueReorderHandle { distance -> moveQueueRow(index, distance = distance) }
+                        QueueReorderHandle(onMove = { distance ->
+                            queueDragIndex = index
+                            queueDragDistance = distance
+                        }, onFinish = { dropped ->
+                            if (dropped) {
+                                moveQueueRow(index, distance = queueDragDistance)
+                            }
+                            queueDragIndex = null
+                            queueDragDistance = 0.0
+                        })
                     }
                     .frame(width = 44.0, height = 44.0).Compose(composectx)
                 } else {
@@ -892,15 +933,22 @@ internal class UpNextPanel: View {
         .frame(height = 60.0)
     }
 
-    private fun moveQueueRow(index: Int, distance: Double) {
+    private fun queueDestination(index: Int, distance: Double): Int {
         val upcoming = player.queueIndices.filter { it -> it > player.queueCurrentIndex }
         val row_0 = upcoming.firstIndex(of = index)
-        if ((row_0 == null) || upcoming.isEmpty) {
-            return
+        if (row_0 == null) {
+            return index
         }
         val offset = Int((distance / 61.0).rounded())
         val destination = min(max(row_0 + offset, 0), upcoming.count - 1)
-        player.moveQueueItem(from = index, to = upcoming[destination])
+        return upcoming[destination]
+    }
+
+    private fun moveQueueRow(index: Int, distance: Double) {
+        val destination = queueDestination(index, distance = distance)
+        if (destination != index) {
+            player.moveQueueItem(from = index, to = destination)
+        }
     }
 
     private fun lyricsView(): View {
@@ -1128,7 +1176,9 @@ internal class UpNextPanel: View {
             return index
         }
 
-    private constructor(player: PlayerModel, tab: Binding<UpNextTab>, onClose: () -> Unit, followsLyrics: Boolean = true, dragOffset: Double = 0.0, privatep: Nothing? = null) {
+    private constructor(queueDragIndex: Int? = null, queueDragDistance: Double = 0.0, player: PlayerModel, tab: Binding<UpNextTab>, onClose: () -> Unit, followsLyrics: Boolean = true, dragOffset: Double = 0.0, privatep: Nothing? = null) {
+        this._queueDragIndex = skip.ui.State(queueDragIndex)
+        this._queueDragDistance = skip.ui.State(queueDragDistance)
         this._player = skip.ui.Bindable(player)
         this._tab = tab
         this.onClose = onClose

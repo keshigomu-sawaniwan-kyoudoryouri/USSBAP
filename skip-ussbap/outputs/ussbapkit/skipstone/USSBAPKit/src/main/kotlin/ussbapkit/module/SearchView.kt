@@ -745,6 +745,10 @@ internal class SearchView: View {
                                 } else {
                                     Button(LocalizedStringKey(stringLiteral = "すべて再生")) { -> player.playAccountPreview(startingAt = 0) }
                                         .foregroundColor(Theme.accent).Compose(composectx)
+                                    if (!player.accountPreview.isEmpty) {
+                                        Button(LocalizedStringKey(stringLiteral = "プレイリストに保存")) { -> player.confirmPlaylistImport(PlaylistImportRequest(sourceID = "catalog:" + item.id, title = item.title, videos = player.accountPreview), download = false) }
+                                            .foregroundColor(Theme.accent).Compose(composectx)
+                                    }
                                     ScrollView { ->
                                         ComposeBuilder { composectx: ComposeContext ->
                                             LazyVStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->

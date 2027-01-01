@@ -840,6 +840,10 @@ internal class ForYouView: View, MutableStruct {
                                                 } else {
                                                     Button(LocalizedStringKey(stringLiteral = "すべて再生")) { -> player.playAccountPreview(startingAt = 0) }
                                                         .foregroundColor(Theme.accent).Compose(composectx)
+                                                    if (!player.accountPreview.isEmpty) {
+                                                        Button(LocalizedStringKey(stringLiteral = "プレイリストに保存")) { -> player.confirmPlaylistImport(PlaylistImportRequest(sourceID = "account:" + item.id, title = item.title, videos = player.accountPreview), download = false) }
+                                                            .foregroundColor(Theme.accent).Compose(composectx)
+                                                    }
                                                     ForEach(Array(player.accountPreview.enumerated()), id = { it.offset }) { (index, video) ->
                                                         ComposeBuilder { composectx: ComposeContext ->
                                                             YouTubeCollectionTrackRow(video = video, player = player) { -> player.playAccountPreview(startingAt = index) }.Compose(composectx)

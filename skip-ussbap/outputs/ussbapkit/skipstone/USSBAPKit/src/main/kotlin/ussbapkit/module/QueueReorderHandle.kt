@@ -20,20 +20,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-internal fun QueueReorderHandle(onDrop: (Double) -> Unit) {
-    val drop by rememberUpdatedState(onDrop)
+internal fun QueueReorderHandle(onMove: (Double) -> Unit, onFinish: (Boolean) -> Unit) {
+    val move by rememberUpdatedState(onMove)
+    val finish by rememberUpdatedState(onFinish)
     var dragging by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier.size(44.dp).semantics { contentDescription = "長押しして並べ替え" }
             .pointerInput(Unit) {
                 var distance = 0f
                 detectDragGesturesAfterLongPress(
-                    onDragStart = { distance = 0f; dragging = true },
-                    onDragCancel = { dragging = false },
-                    onDragEnd = { dragging = false; drop(distance.toDp().value.toDouble()) },
+                    onDragStart = { distance = 0f; dragging = true; move(0.0) },
+                    onDragCancel = { dragging = false; finish(false) },
+                    onDragEnd = { dragging = false; finish(true) },
                     onDrag = { change, amount ->
                         change.consume()
                         distance += amount.y
+                        move(distance.toDp().value.toDouble())
                     },
                 )
             },

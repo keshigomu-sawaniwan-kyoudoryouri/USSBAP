@@ -632,7 +632,7 @@ else:
             .replace(Regex("[^a-z0-9\\u3040-\\u30ff\\u4e00-\\u9fff]"), "")
     }
 
-    fun fetchPlaylist(playlistId: String, onSuccess: (YtPlaylistInfo) -> Unit, onError: (String) -> Unit) {
+    fun fetchPlaylist(playlistId: String, onSuccess: (YtPlaylistInfo) -> Unit, onError: (String) -> Unit, requireComplete: Boolean = false) {
         val requestedId = playlistId.trim().removePrefix("VL")
         if (requestedId.isEmpty()) {
             onError("Empty playlist")
@@ -676,8 +676,10 @@ else:
                         pages++
                     } while (continuation != null && pages < 20)
                 } catch (t: Throwable) {
+                    if (requireComplete && pages > 0) throw t
                     AppLogger.w("YT_PLAYLIST", "music metadata failed", t)
                 }
+                check(!requireComplete || continuation == null) { "プレイリストを最後まで取得できませんでした" }
                 // Curated ids (RDCLAK5uy_…) sometimes refuse the VL prefix;
                 // retry with the raw id before giving up.
                 if (entries.isEmpty() && fallbackEntries.isEmpty()) {

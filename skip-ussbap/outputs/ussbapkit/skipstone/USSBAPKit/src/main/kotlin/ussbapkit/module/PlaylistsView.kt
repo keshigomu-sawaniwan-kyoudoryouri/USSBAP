@@ -531,7 +531,7 @@ internal class PlaylistDetailView: View {
                                         ComposeResult.ok
                                     }
                                 }.Compose(composectx)
-                                if (playlist.sourceID != null) {
+                                if (playlist.sourceID != null || playlist.name == "高く評価した曲") {
                                     Button(action = { -> player.refreshPlaylist(playlist) }, label = { ->
                                         ComposeBuilder { composectx: ComposeContext ->
                                             HStack(spacing = 5.0) { ->

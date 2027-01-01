@@ -588,6 +588,14 @@ struct ForYouView: View {
                         } else {
                             Button("すべて再生") { player.playAccountPreview(startingAt: 0) }
                                 .foregroundColor(Theme.accent)
+                            if !player.accountPreview.isEmpty {
+                                Button("プレイリストに保存") {
+                                    player.confirmPlaylistImport(PlaylistImportRequest(
+                                        sourceID: "account:" + item.id, title: item.title, videos: player.accountPreview
+                                    ), download: false)
+                                }
+                                .foregroundColor(Theme.accent)
+                            }
                             ForEach(Array(player.accountPreview.enumerated()), id: \.offset) { index, video in
                                 YouTubeCollectionTrackRow(video: video, player: player) {
                                     player.playAccountPreview(startingAt: index)

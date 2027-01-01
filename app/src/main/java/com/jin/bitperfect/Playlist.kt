@@ -6,4 +6,6 @@ data class Playlist(
     val songs: MutableList<MusicItem>,
     /** YouTube playlist id the list was imported from; blank for local lists. */
     var sourceID: String = ""
-)
+) {
+    var updatedAt: Double = 0.0
+}

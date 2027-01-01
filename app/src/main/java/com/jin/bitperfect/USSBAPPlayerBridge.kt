@@ -1248,7 +1248,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     }
 
     /** Replace-or-create a local playlist named [name] with [tracks]. */
-    private fun saveTracksAsPlaylist(name: String, tracks: List<RecTrack>, onDone: (() -> Unit)? = null) {
+    private fun saveTracksAsPlaylist(name: String, tracks: List<RecTrack>, sourceID: String = "", onDone: (() -> Unit)? = null) {
         bgExecutor.execute {
             val songs = tracks.mapNotNull { recTrackToMusicItem(it, name) }
             synchronized(playlists) {
@@ -1256,8 +1256,10 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                 if (existing != null) {
                     existing.songs.clear()
                     existing.songs.addAll(songs)
+                    existing.updatedAt = System.currentTimeMillis() / 1000.0
+                    if (sourceID.isNotBlank()) existing.sourceID = sourceID
                 } else {
-                    playlists.add(0, Playlist(System.currentTimeMillis(), name, songs.toMutableList(), ""))
+                    playlists.add(0, Playlist(System.currentTimeMillis(), name, songs.toMutableList(), sourceID))
                 }
             }
             savePlaylists()
@@ -1553,7 +1555,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                             toast("高く評価した曲を取得できませんでした")
                             PlayerModel.shared.didUpdateLikedMusicSave(false)
                         } else {
-                            saveTracksAsPlaylist("高く評価した曲", tracks) {
+                            saveTracksAsPlaylist("高く評価した曲", tracks, sourceID = "account:liked") {
                                 PlayerModel.shared.didUpdateLikedMusicSave(false)
                             }
                         }
@@ -1723,7 +1725,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             val pl = Playlist(System.currentTimeMillis(), named, mutableListOf())
             synchronized(playlists) { playlists.add(0, pl) }
             savePlaylists()
-            val summary = PlaylistSummary(id = pl.id.toString(), name = pl.name, trackCount = 0, updatedAt = 0.0, sourceID = pl.sourceID.takeIf { it.isNotBlank() })
+            val summary = PlaylistSummary(id = pl.id.toString(), name = pl.name, trackCount = 0, updatedAt = pl.updatedAt, sourceID = pl.sourceID.takeIf { it.isNotBlank() })
             mainHandler.post {
                 pushPlaylists()
                 completion(summary)
@@ -1784,14 +1786,14 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             playlists.map { pl ->
                 PlaylistSummary(
                     id = pl.id.toString(), name = pl.name, trackCount = pl.songs.size,
-                    updatedAt = 0.0, sourceID = pl.sourceID.takeIf { it.isNotBlank() }
+                    updatedAt = pl.updatedAt, sourceID = pl.sourceID.takeIf { it.isNotBlank() }
                 )
             }
         }
         PlayerModel.shared.didLoadPlaylists(summaries.let { skip.lib.Array(it) })
     }
 
-    /** Re-fetch a YouTube playlist and append the tracks it gained. */
+    /** Replace the saved track list after successfully fetching its source. */
     override fun refreshPlaylist(id: String) {
         bgExecutor.execute {
             val pl = synchronized(playlists) { playlists.firstOrNull { it.id.toString() == id } }
@@ -1799,53 +1801,54 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                 mainHandler.post { toast("プレイリストが見つかりません") }
                 return@execute
             }
-            if (pl.sourceID.isBlank()) {
-                mainHandler.post { toast("このプレイリストは更新できません") }
-                return@execute
+            val source = pl.sourceID.ifBlank {
+                if (pl.name == "高く評価した曲") "account:liked" else ""
             }
-            val playlistId = pl.id
-            val name = pl.name
-            YtStreamHelper.fetchPlaylist(pl.sourceID, onSuccess = { info ->
-                // Song-version resolution performs network searches and must
-                // stay off the main thread. Cache hits (including misses) make
-                // repeat refreshes cheap.
-                bgExecutor.execute {
-                    val resolved = info.entries.map { entry ->
-                        YtStreamHelper.resolveSongVersionBlocking(entry.videoId, entry.title, entry.artist) ?: entry
-                    }
-                    mainHandler.post {
-                        val existing = synchronized(playlists) { playlists.firstOrNull { it.id == playlistId } }
-                        if (existing == null) return@post
-                        val known = existing.songs.map { it.videoIdOrNull() ?: it.contentUri.toString() }.toHashSet()
-                        var added = 0
-                        for (song in resolved) {
-                            val uriText = "https://www.youtube.com/watch?v=${song.videoId}"
-                            if (!known.add(uriText)) continue
-                            existing.songs.add(
-                                MusicItem(
-                                    id = song.videoId.hashCode().toLong(),
-                                    title = song.title,
-                                    artist = song.artist,
-                                    album = name,
-                                    trackNumber = 0,
-                                    duration = song.durationSeconds * 1000L,
-                                    contentUri = uriText.toUri(),
-                                    albumArtUri = song.thumbnailUrl.takeIf { it.isNotBlank() }?.toUri(),
-                                    format = "YT_STREAM"
+            fun replace(songs: List<MusicItem>) {
+                synchronized(playlists) {
+                    val existing = playlists.firstOrNull { it.id == pl.id } ?: return
+                    if (existing.sourceID.isNotBlank() && existing.sourceID != source) return
+                    existing.songs.clear()
+                    existing.songs.addAll(songs)
+                    existing.sourceID = source
+                    existing.updatedAt = System.currentTimeMillis() / 1000.0
+                }
+                savePlaylists()
+                mainHandler.post { pushPlaylists(); toast("${songs.size}曲に更新しました") }
+            }
+            fun failed(message: String) { mainHandler.post { toast("更新失敗: $message") } }
+            when {
+                source.isBlank() -> failed("取得元がありません")
+                source == "account:liked" || source.startsWith("account:") || source.startsWith("catalog:") -> {
+                    accountScope.launch {
+                        val result = runCatching {
+                            val authenticated = source.startsWith("account:")
+                            check(!authenticated || YtStreamHelper.hasAccountSession()) { "YouTubeにログインしてください" }
+                            val songs = if (source == "account:liked") YouTube.likedMusic(limit = 300).getOrThrow()
+                                else resolveAccountMix(
+                                    AccountMix(id = source.substringAfter(':'), title = pl.name, subtitle = "", thumbnailURL = null),
+                                    authenticated = authenticated,
                                 )
-                            )
-                            added++
+                            songs.distinctBy { it.id }.mapNotNull(::accountSongToMusicItem)
                         }
-                        if (added > 0) {
-                            savePlaylists()
-                            pushPlaylists()
-                        }
-                        toast(if (added > 0) "${added}曲を追加しました" else "更新はありません")
+                        result.onSuccess(::replace).onFailure { failed(it.message ?: "曲を取得できませんでした") }
                     }
                 }
-            }, onError = { msg ->
-                mainHandler.post { toast("更新失敗: $msg") }
-            })
+                else -> YtStreamHelper.fetchPlaylist(source, onSuccess = { info ->
+                    bgExecutor.execute {
+                        val songs = info.entries.map { entry ->
+                            val song = YtStreamHelper.resolveSongVersionBlocking(entry.videoId, entry.title, entry.artist) ?: entry
+                            MusicItem(
+                                id = song.videoId.hashCode().toLong(), title = song.title, artist = song.artist,
+                                album = pl.name, trackNumber = 0, duration = song.durationSeconds * 1000L,
+                                contentUri = "https://www.youtube.com/watch?v=${song.videoId}".toUri(),
+                                albumArtUri = song.thumbnailUrl.takeIf { it.isNotBlank() }?.toUri(), format = "YT_STREAM",
+                            )
+                        }.distinctBy { it.contentUri }
+                        replace(songs)
+                    }
+                }, onError = ::failed, requireComplete = true)
+            }
         }
     }
 
@@ -1922,7 +1925,8 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     override fun confirmPlaylistImport(request: PlaylistImportRequest, download: Boolean) {
         bgExecutor.execute {
             mainHandler.post { PlayerModel.shared.didUpdatePlaylistImportProgress("曲情報を確認しています…") }
-            val videos = resolveSongVersions(request)
+            val videos = if (request.sourceID.startsWith("account:") || request.sourceID.startsWith("catalog:"))
+                request.videos.toList() else resolveSongVersions(request)
             val songs = videos.map { video ->
                 MusicItem(
                     id = video.id.hashCode().toLong(),

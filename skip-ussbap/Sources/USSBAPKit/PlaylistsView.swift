@@ -276,7 +276,7 @@ struct PlaylistDetailView: View {
                             player.playShuffled(tracks: tracks)
                         }
                     }
-                    if playlist.sourceID != nil {
+                    if playlist.sourceID != nil || playlist.name == "高く評価した曲" {
                         Button {
                             player.refreshPlaylist(playlist)
                         } label: {
