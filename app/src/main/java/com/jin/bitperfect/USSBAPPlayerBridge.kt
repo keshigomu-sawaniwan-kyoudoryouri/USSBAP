@@ -939,8 +939,8 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
 
     override fun moveQueueItem(index: Int, destination: Int) {
         val c = controller ?: return
-        val upcoming = (c.currentMediaItemIndex + 1) until c.mediaItemCount
-        if (index in upcoming && destination in upcoming && index != destination) {
+        val indices = 0 until c.mediaItemCount
+        if (index in indices && destination in indices && index != destination) {
             c.moveMediaItem(index, destination)
         }
     }
@@ -2213,17 +2213,29 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     // State push
     // ------------------------------------------------------------------
 
+    private var queueTimeline: androidx.media3.common.Timeline? = null
+    private var queueController: MediaController? = null
+    private var cachedQueueItems = emptyList<MediaItem>()
+    private var cachedQueue = emptyList<Pair<Int, Track>>()
+
     fun pushPlayerState(force: Boolean = false) {
         val c = controller ?: return
         val item = c.currentMediaItem
         val track: Track? = item?.let { trackForMediaItem(it) }
         val duration = if (c.duration > 0) c.duration / 1000.0 else track?.duration ?: 0.0
-        val mediaItems = (0 until c.mediaItemCount).map(c::getMediaItemAt)
-        val queue = mediaItems.mapIndexedNotNull { index, mediaItem ->
-            trackForMediaItem(mediaItem)?.let { index to it }
+        val timeline = c.currentTimeline
+        val queueChanged = force || queueController !== c || queueTimeline !== timeline
+        if (queueChanged) {
+            queueController = c
+            queueTimeline = timeline
+            cachedQueueItems = (0 until c.mediaItemCount).map(c::getMediaItemAt)
+            cachedQueue = cachedQueueItems.mapIndexedNotNull { index, mediaItem ->
+                trackForMediaItem(mediaItem)?.let { index to it }
+            }
         }
-        if (queueRemoval?.remaining != mediaItems) queueRemoval = null
-        val currentIndex = if (mediaItems.isEmpty()) -1 else c.currentMediaItemIndex
+        val queue = cachedQueue
+        if (queueRemoval?.remaining != cachedQueueItems) queueRemoval = null
+        val currentIndex = if (cachedQueueItems.isEmpty()) -1 else c.currentMediaItemIndex
         val sleepLabel = PlaybackSleepTimer.label()
         mainHandler.post {
             PlayerModel.shared.didUpdatePlayback(
@@ -2233,7 +2245,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                 duration = duration,
                 isBuffering = c.playbackState == Player.STATE_BUFFERING
             )
-            PlayerModel.shared.didUpdateQueue(skip.lib.Array(queue.map { it.second }))
+            if (queueChanged) PlayerModel.shared.didUpdateQueue(skip.lib.Array(queue.map { it.second }))
             PlayerModel.shared.didUpdateQueueControls(
                 indices = skip.lib.Array(queue.map { it.first }),
                 currentIndex = currentIndex,

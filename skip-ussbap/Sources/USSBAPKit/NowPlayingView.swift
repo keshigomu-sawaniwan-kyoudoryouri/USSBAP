@@ -360,14 +360,12 @@ enum UpNextTab: String, CaseIterable, Identifiable {
 /// now playing bar, the queue / lyrics tabs, and either the queue list or
 /// fetched lyrics (synced LRC when available).
 struct UpNextPanel: View {
-    @State private var queueDragIndex: Int?
-    @State private var queueDragDistance: Double = 0
 
     @ObservedObject var player: PlayerModel
     @Binding var tab: UpNextTab
     let onClose: () -> Void
 
-    @State private var followsLyrics = true
+    @State private var isDraggingLyrics = false
     @State private var dragOffset: CGFloat = 0
 
     var body: some View {
@@ -548,35 +546,34 @@ struct UpNextPanel: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
 
-            ScrollView(showsIndicators: false) {
-                LazyVStack(spacing: 0) {
-                    if player.queueTracks.isEmpty {
-                        Text("キューは空です")
-                            .foregroundColor(Theme.secondaryText)
-                            .padding(.top, 40)
-                    }
-                    ForEach(Array(player.queueTracks.enumerated()), id: \.offset) { offset, track in
-                        if offset < player.queueIndices.count {
-                            let index = player.queueIndices[offset]
-                            let dragIndex = queueDragIndex ?? -1
-                            let target = dragIndex >= 0 ? queueDestination(dragIndex, distance: queueDragDistance) : -1
-                            let markerAbove = target == index && dragIndex > index
-                            let markerBelow = target == index && dragIndex < index
-                            VStack(spacing: 0) {
-                                queueRow(index: index, track: track)
-                                    .background(queueDragIndex == index ? Theme.cardElevated : Color.clear)
-                                    .offset(y: queueDragIndex == index ? CGFloat(queueDragDistance) : 0.0)
-                                Rectangle().fill(markerBelow ? Theme.accent : Theme.hairline)
-                                    .frame(height: 1).padding(.leading, markerBelow ? 16.0 : 68.0)
+            if player.queueTracks.isEmpty {
+                Text("キューは空です")
+                    .foregroundColor(Theme.secondaryText)
+                    .padding(.top, 40)
+                Spacer()
+            } else {
+                #if SKIP
+                let count = min(player.queueTracks.count, player.queueIndices.count)
+                ComposeView { context in
+                    QueueDragList(context: context, count: count, onDrop: { from, to in
+                        if from < player.queueIndices.count && to < player.queueIndices.count {
+                            player.moveQueueItem(from: player.queueIndices[from], to: player.queueIndices[to])
+                        }
+                    }, row: { offset in
+                        queueRow(index: player.queueIndices[offset], track: player.queueTracks[offset])
+                    })
+                }
+                #else
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(player.queueTracks.enumerated()), id: \.offset) { offset, track in
+                            if offset < player.queueIndices.count {
+                                queueRow(index: player.queueIndices[offset], track: track)
                             }
-                            .overlay(alignment: .top) {
-                                if markerAbove { Rectangle().fill(Theme.accent).frame(height: 2).padding(.horizontal, 16) }
-                            }
-                            .zIndex(queueDragIndex == index ? 1.0 : 0.0)
                         }
                     }
                 }
-                .padding(.bottom, 24)
+                #endif
             }
         }
     }
@@ -584,29 +581,14 @@ struct UpNextPanel: View {
     private func queueRow(index: Int, track: Track) -> some View {
         let isCurrent = index == player.queueCurrentIndex
         return HStack(spacing: 10) {
-            if index > player.queueCurrentIndex {
-                #if SKIP
-                ComposeView { _ in
-                    QueueReorderHandle(onMove: { distance in
-                        queueDragIndex = index
-                        queueDragDistance = distance
-                    }, onFinish: { dropped in
-                        if dropped { moveQueueRow(index, distance: queueDragDistance) }
-                        queueDragIndex = nil
-                        queueDragDistance = 0
-                    })
-                }
+            Image(systemName: "line.3.horizontal")
+                .foregroundColor(Theme.secondaryText)
                 .frame(width: 44, height: 44)
-                #else
-                Image(systemName: "line.3.horizontal")
-                    .frame(width: 44, height: 44)
-                    .gesture(DragGesture().onEnded { value in
-                        moveQueueRow(index, distance: Double(value.translation.height))
-                    })
+                #if !SKIP
+                .gesture(DragGesture().onEnded { value in
+                    moveQueueRow(index, distance: Double(value.translation.height))
+                })
                 #endif
-            } else {
-                Color.clear.frame(width: 44, height: 1)
-            }
             Button(action: { player.jumpToQueueItem(at: index) }) {
                 HStack(spacing: 12) {
                     ArtworkView(track: track, size: 40, corner: 3)
@@ -651,7 +633,7 @@ struct UpNextPanel: View {
     }
 
     private func queueDestination(_ index: Int, distance: Double) -> Int {
-        let upcoming = player.queueIndices.filter { $0 > player.queueCurrentIndex }
+        let upcoming = player.queueIndices
         guard let row = upcoming.firstIndex(of: index) else { return index }
         let offset = Int((distance / 61.0).rounded())
         let destination = min(max(row + offset, 0), upcoming.count - 1)
@@ -745,15 +727,6 @@ struct UpNextPanel: View {
     private func lyricsBody(_ lyrics: LyricsResult) -> some View {
         return VStack(spacing: 0) {
             ScrollViewReader { proxy in
-                VStack(spacing: 0) {
-                    if lyrics.isSynced && !followsLyrics {
-                        Button("現在の歌詞へ") {
-                            followsLyrics = true
-                            if currentLyricIndex >= 0 { proxy.scrollTo(currentLyricIndex, anchor: .center) }
-                        }
-                        .foregroundColor(Theme.accent)
-                        .padding(.vertical, 8)
-                    }
                 ScrollView(showsIndicators: false) {
                     // LazyVStack (not VStack): only lazy containers register
                     // ScrollViewReader scrollTo on the Android backend.
@@ -778,21 +751,20 @@ struct UpNextPanel: View {
                 }
                 .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { value in
                     if abs(value.translation.height) > abs(value.translation.width) {
-                        followsLyrics = false
+                        isDraggingLyrics = true
                     }
-                })
+                }.onEnded { _ in isDraggingLyrics = false })
                 .onAppear {
                     guard lyrics.isSynced, currentLyricIndex >= 0 else { return }
                     proxy.scrollTo(currentLyricIndex, anchor: .center)
                 }
                 .onChange(of: currentLyricIndex) { index in
-                    guard lyrics.isSynced, followsLyrics, index >= 0 else { return }
+                    guard lyrics.isSynced, !isDraggingLyrics, index >= 0 else { return }
                     withAnimation(.easeOut(duration: 0.25)) {
                         proxy.scrollTo(index, anchor: .center)
                     }
                 }
-                }
-                .onChange(of: player.current?.id) { _ in followsLyrics = true }
+                .onChange(of: player.current?.id) { _ in isDraggingLyrics = false }
             }
 
             HStack(spacing: 6) {
@@ -818,7 +790,7 @@ struct UpNextPanel: View {
         let base = player.lyricsFontSize
 
         return Button {
-            followsLyrics = true
+            isDraggingLyrics = false
             player.seek(to: line.time)
         } label: {
             Text(line.text)
