@@ -26,13 +26,16 @@ internal class DirectUsbPcmOutput private constructor(
         return count
     }
 
-    fun close(endOfTrack: Boolean) {
+    fun close(expectedFrames: Long?) {
         try {
             // The driver batches eight packets per URB. Flush the final partial
             // batch with trailing silence so the last source samples are sent.
-            if (endOfTrack && stream.isAlive) {
+            if (expectedFrames != null) {
                 stream.writeRaw(ByteArray(tailBytes), encoding)
                 check(stream.isAlive) { "USBの最終転送に失敗しました。" }
+                stream.stop()
+                stream.drainUrbs()
+                check(stream.framesCompleted >= expectedFrames) { "USBの最終PCMフレームまで転送できませんでした。" }
             }
         } finally {
             release(driver, stream)
@@ -89,6 +92,7 @@ internal class DirectUsbPcmOutput private constructor(
                 check(requiredBytes <= packetBytes && packetBytes <= 1024 &&
                     (out.maxPacketSize ushr 11) == 0) { "USBパケットの帯域が音源形式に対応していません。" }
 
+                var validateClock: (() -> Unit)? = null
                 fun configureClock() {
                     val uac1 = info.audioProtocol == 0
                     val control = interfaces.firstOrNull {
@@ -100,7 +104,24 @@ internal class DirectUsbPcmOutput private constructor(
                         val clockId = checkNotNull(uac2ClockId(rawDescriptors, info.interfaceId, alt, control.id)) {
                             "USB DACの再生用クロックを特定できませんでした。"
                         }
-                        (clockId shl 8) or control.id
+                        val clockIndex = (clockId shl 8) or control.id
+                        val clock = descriptorsFor(rawDescriptors, control.id, 0).firstOrNull {
+                            it.size >= 6 && it[1] == 0x24 && it[2] == 0x0a && it[3] == clockId
+                        }
+                        if (clock != null && ((clock[5] shr 2) and 1) != 0) {
+                            validateClock = {
+                                val status = ByteArray(1)
+                                val locked = (0 until 8).any {
+                                    val bytes = info.connection.controlTransfer(
+                                        0xa1, 0x01, 0x0200, clockIndex, status, 1, 70)
+                                    val valid = bytes == 1 && status[0].toInt() == 1
+                                    if (!valid) Thread.sleep(35)
+                                    valid
+                                }
+                                check(locked) { "USB DACのクロックが安定しませんでした。" }
+                            }
+                        }
+                        clockIndex
                     }
                     val width = if (uac1) 3 else 4
                     val read = ByteArray(width)
@@ -115,7 +136,13 @@ internal class DirectUsbPcmOutput private constructor(
                     if (readRate() == rate) return
                     val data = ByteArray(width) { (rate shr (it * 8)).toByte() }
                     val written = info.connection.controlTransfer(writeType, 0x01, 0x0100, index, data, width, 500)
-                    val actual = readRate()
+                    var actual = readRate()
+                    repeat(3) {
+                        if (actual != rate && !(actual == null && uac1 && written == width)) {
+                            Thread.sleep(40)
+                            actual = readRate()
+                        }
+                    }
                     check(actual == rate || (actual == null && uac1 && written == width)) {
                         "USB DACを音源と同じサンプルレートに設定できませんでした。"
                     }
@@ -124,6 +151,7 @@ internal class DirectUsbPcmOutput private constructor(
                 if (info.audioProtocol == 0x20) configureClock()
                 check(driver.setAltSetting(alt)) { "USBのストリーミング設定を有効にできませんでした。" }
                 if (info.audioProtocol == 0) configureClock()
+                validateClock?.invoke() ?: Thread.sleep(60)
                 stream = UsbAudioStream(info.fd, info.interfaceId, out.address, feedback?.address ?: -1,
                     rate, 2, transportBits, packetBytes, packetRate)
                 check(stream.isReady && stream.start()) { "USBの等時転送を開始できませんでした。" }

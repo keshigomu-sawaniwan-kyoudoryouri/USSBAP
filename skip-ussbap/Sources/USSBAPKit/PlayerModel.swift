@@ -252,6 +252,12 @@ public final class PlayerModel: ObservableObject {
     public func didUpdateUSBDiagnostic(_ diagnostic: String) {
         if usbDiagnostic != diagnostic { usbDiagnostic = diagnostic }
     }
+    @Published public var usbHardwareVolumeOnly = true {
+        didSet { if oldValue != usbHardwareVolumeOnly { sharedPlayerBridge?.setUsbHardwareVolumeOnly(usbHardwareVolumeOnly) } }
+    }
+    @Published public var preferLocalPlaylistAudio = true {
+        didSet { if oldValue != preferLocalPlaylistAudio { sharedPlayerBridge?.setPreferLocalPlaylistAudio(preferLocalPlaylistAudio) } }
+    }
     @Published public var gaplessPreferred = false {
         didSet {
             if oldValue != gaplessPreferred { sharedPlayerBridge?.setGaplessPreferred(gaplessPreferred) }

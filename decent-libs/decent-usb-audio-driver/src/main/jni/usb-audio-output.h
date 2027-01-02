@@ -57,6 +57,7 @@ struct UrbSlot {
 
     /** Actual number of bytes written to buffer for current submission. */
     int dataLength;
+    bool inFlight;
 };
 
 /**
@@ -94,9 +95,6 @@ struct UsbAudioContext {
 
     /** Index of next slot to fill and submit (wraps modulo NUM_URBS). */
     int submitIdx;
-
-    /** Index of next slot to reap (wraps modulo NUM_URBS). */
-    int reapIdx;
 
     /** Number of URBs currently submitted and not yet reaped. */
     int urbsInFlight;

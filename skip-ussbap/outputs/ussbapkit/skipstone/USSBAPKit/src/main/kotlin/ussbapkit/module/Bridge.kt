@@ -159,6 +159,9 @@ open class PlayerBridge {
 
     // MARK: Audio settings
 
+    open fun setUsbHardwareVolumeOnly(enabled: Boolean) = Unit
+    open fun setPreferLocalPlaylistAudio(enabled: Boolean) = Unit
+
     open fun setUsbBitPerfectEnabled(enabled: Boolean) = Unit
 
     open fun requestUsbDirectPermission() = Unit

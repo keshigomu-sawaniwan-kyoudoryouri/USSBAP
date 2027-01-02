@@ -9,7 +9,7 @@ import org.json.JSONObject
 internal object AppBackup {
     private const val MAX_BYTES = 8 * 1024 * 1024
     private val playbackKeys = setOf(
-        "usb_bit_perfect", "gapless_preferred", "stream_dau_enabled", "stream_dau_strength",
+        "usb_hardware_volume_only", "prefer_local_playlist_audio", "usb_bit_perfect", "gapless_preferred", "stream_dau_enabled", "stream_dau_strength",
         "stream_dau_model", "download_quality", "autoplay_related", "recommend_use_account",
     )
     private val dspKeys = setOf("enabled", "preset", "bass", "compressor", "g0", "g1", "g2", "g3", "g4")
@@ -102,7 +102,7 @@ internal object AppBackup {
         for (key in keys) {
             val value = json.opt(key)
             when (key) {
-                "usb_bit_perfect", "gapless_preferred", "stream_dau_enabled",
+                "usb_hardware_volume_only", "prefer_local_playlist_audio", "usb_bit_perfect", "gapless_preferred", "stream_dau_enabled",
                 "autoplay_related", "recommend_use_account", "enabled" ->
                     if (value is Boolean) editor.putBoolean(key, value)
                 "stream_dau_strength" -> if (value is Number) editor.putInt(key, value.toInt().coerceIn(0, 100))

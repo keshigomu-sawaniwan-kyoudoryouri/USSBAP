@@ -52,7 +52,7 @@ internal object UsbOutputPreferences {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action != action) return
-                val resultDevice = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+                val resultDevice = androidx.core.content.IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
                 val granted = resultDevice?.deviceId == device.deviceId &&
                     intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) &&
                     manager.hasPermission(device)
@@ -61,7 +61,8 @@ internal object UsbOutputPreferences {
                 onResult(granted)
             }
         }
-        app.registerReceiver(receiver, IntentFilter(action), Context.RECEIVER_NOT_EXPORTED)
+        androidx.core.content.ContextCompat.registerReceiver(app, receiver, IntentFilter(action),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         pendingDeviceId = device.deviceId
         try {
             manager.requestPermission(device, reply)

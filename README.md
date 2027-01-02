@@ -6,7 +6,7 @@
 
 ## はじめる
 
-Android 14 以降の arm64 端末向けです。GitHub Releases の Assets から `app-release.apk` をダウンロードしてインストールします。
+v1.8.13 以降は Android 10 以降の arm64 端末向けです。v1.8.12 までのAPKは Android 14 以降向けです。GitHub Releases の Assets から `app-release.apk` をダウンロードしてインストールします。
 
 - **端末の曲を聴く** — アプリで音楽フォルダを選択し、ライブラリから曲・アルバム・アーティストを開きます。FLAC、WAV、ALAC、MP3 などに対応します。
 - **YouTube Music を探す** — 検索タブの「YouTube」からホームフィードや検索を開きます。検索結果は曲・アルバム・プレイリスト・動画で絞り込めます。アカウントのホームや高く評価した音楽を開くにはログインが必要です。
@@ -26,11 +26,12 @@ Android 14 以降の arm64 端末向けです。GitHub Releases の Assets か�
 
 - **AI DAU・EQ** — 対応する圧縮音源の高域補正と EQ を再生設定から調整できます。AI DAU の動作中は、推論時間の平均と完了回数が表示されます。
 - **USB ビットパーフェクト** — 「再生設定 → OUTPUT → USB DACを直接制御（排他）」でDACごとに設定できます。対応するステレオのFLAC・WAV・ALACでは、音源のサンプルレートと整数PCMを維持してDACに直接送信します。形式が合わない場合や転送が中断した場合は、標準出力に切り替えて理由を表示します。
+- **ローカル音源優先** — プレイリストのYouTube曲に対応する端末内の音源があれば優先します。再生設定で切り替えられます。
 - **ギャップレス優先** — 標準出力で対応するローカル曲が続くときに、次の曲を先読みします。USB ビットパーフェクトおよび ALAC・DSD の専用再生経路は対象外です。DSD は PCM に変換して再生します。
 
 ### USB接続時の許可と対応の確認
 
-DACを接続して直接出力をオンにすると、AndroidのUSBアクセス許可ダイアログが開きます。許可したあとで曲を選び直してください。アプリがDACのUSBオーディオインターフェースを占有し、等時転送でPCMを送ります。転送中は「USB DIRECT · BIT-PERFECT」を表示します。この経路ではAndroidのメディア音量とEQは適用されません。音量はDAC側で調整してください。
+DACを接続して直接出力をオンにすると、AndroidのUSBアクセス許可ダイアログが開きます。許可したあとで曲を選び直してください。アプリがDACのUSBオーディオインターフェースを占有し、等時転送でPCMを送ります。転送中は「USB DIRECT · BIT-PERFECT」を表示します。「USB DIRECTでDACの音量だけを使う」がオンの間は、音量をDAC側で調整します。オフにするとAndroidのメディア音量に応じてPCMを減衰し、減衰中はソフトウェア音量を使っていることを表示します。
 
 - [Android Developers: USB Hostのアクセス許可](https://developer.android.com/develop/connectivity/usb/host)
 
@@ -57,7 +58,7 @@ app/                             Android ホスト
 
 ## 必要環境
 
-- Android 14（API 34）以降の端末。`minSdk` 34 / `targetSdk` 35 / `compileSdk` 36。
+- Android 10（API 29）以降の端末。`minSdk` 29 / `targetSdk` 35 / `compileSdk` 36。
 - ビルド環境: JDK 17、Android SDK（35・36）、NDK 26.1.10909125、CMake 3.22.1、Kotlin / Compose。
 - UI をソースから再トランスパイルする場合: [Skip](https://skip.tools)（skip.tools / skip-lib / skip-ui / skip-foundation / skip-model）の環境。UI の変更が不要であれば、同梱のトランスパイル済み `USSBAPKit` をそのまま mavenLocal に公開してビルドできます（下記参照）。
 

@@ -22,7 +22,8 @@ data class LyricsLine(val timeMs: Long, val text: String)
 data class LyricsResult(
     val text: String,
     val source: String,
-    val lines: List<LyricsLine> = emptyList()
+    val lines: List<LyricsLine> = emptyList(),
+    val url: String? = null
 )
 
 /**
@@ -56,8 +57,42 @@ object LyricsFetcher {
         artist: String,
         album: String,
         durationMs: Long,
+        trackIdentity: String? = null,
+        force: Boolean = false,
         callback: (LyricsResult?, String?) -> Unit
     ) {
+        if (trackIdentity != null) {
+            val key = "track-v1|$trackIdentity"
+            val app = context.applicationContext
+            if (!force) cache[key]?.let { callback(it, null); return }
+            executor.execute {
+                val links = app.getSharedPreferences("lyrics_track_links", Context.MODE_PRIVATE)
+                val binding = cacheFile(app.filesDir, key).name
+                if (!force) {
+                    readDiskCache(app, key)?.result?.let {
+                        cache[key] = it
+                        callback(it, null)
+                        return@execute
+                    }
+                    val url = links.getString(binding, null)
+                    if (url != null) {
+                        runCatching { fetchLinked(url) }.getOrNull()?.let {
+                            storeResult(app, key, it)
+                            callback(it, null)
+                            return@execute
+                        }
+                    }
+                }
+                fetch(app, title, artist, album, durationMs, force = force) { result, error ->
+                    if (result != null) {
+                        storeResult(app, key, result)
+                        result.url?.let { links.edit().putString(binding, it).apply() }
+                    }
+                    callback(result, error)
+                }
+            }
+            return
+        }
         val cleanArtist = cleanMetadata(artist)
         val cleanAlbum = cleanMetadata(album)
         val clean = cleanTitle(title, cleanArtist)
@@ -65,10 +100,10 @@ object LyricsFetcher {
             callback(null, "empty title")
             return
         }
-        val key = cacheKey(clean, cleanArtist, cleanAlbum)
+        val key = cacheKey(clean, cleanArtist, cleanAlbum) + if (force) "|refresh" else ""
         var cachedFallback = cache[key]?.takeUnless { isPreferredLrclib(it) }
-        cache[key]?.takeIf { isPreferredLrclib(it) }?.let { callback(it, null); return }
-        negativeCache[key]?.let { expiresAt ->
+        if (!force) cache[key]?.takeIf { isPreferredLrclib(it) }?.let { callback(it, null); return }
+        if (!force) negativeCache[key]?.let { expiresAt ->
             if (expiresAt > System.currentTimeMillis()) { callback(null, "not found"); return }
             negativeCache.remove(key, expiresAt)
         }
@@ -88,7 +123,7 @@ object LyricsFetcher {
         val appContext = context.applicationContext
         executor.execute {
             val started = SystemClock.elapsedRealtime()
-            val stored = readDiskCache(appContext, key)
+            val stored = if (force) null else readDiskCache(appContext, key)
                 ?: readDiskCache(appContext, legacyCacheKey(clean, cleanArtist, cleanAlbum))?.takeIf { it.result != null }
             if (stored != null) {
                 AppLogger.i("LYRICS_CACHE", "disk hit: $title source=${stored.result?.source ?: "none"}")
@@ -97,7 +132,7 @@ object LyricsFetcher {
                     finish(key, null, "not found")
                     return@execute
                 }
-                if (isPreferredLrclib(stored.result)) {
+                if (isPreferredLrclib(stored.result) || stored.result.url != null) {
                     cache[key] = stored.result
                     finish(key, stored.result, null)
                     return@execute
@@ -214,7 +249,7 @@ object LyricsFetcher {
         try {
             val lines = JSONArray()
             result.lines.forEach { lines.put(JSONObject().put("time", it.timeMs).put("text", it.text)) }
-            val json = JSONObject().put("text", result.text).put("source", result.source).put("lines", lines)
+            val json = JSONObject().put("text", result.text).put("source", result.source).put("lines", lines).put("url", result.url)
             temp.writeText(json.toString())
             if (!temp.renameTo(file)) {
                 temp.copyTo(file, overwrite = true)
@@ -245,7 +280,7 @@ object LyricsFetcher {
             if (text.isBlank() && lines.isEmpty()) null
             else {
                 file.setLastModified(System.currentTimeMillis())
-                DiskCacheEntry(LyricsResult(text, json.optString("source", "cache"), lines), 0L)
+                DiskCacheEntry(LyricsResult(text, json.optString("source", "cache"), lines, json.optString("url").takeIf { it.isNotBlank() }), 0L)
             }
         } catch (_: Throwable) {
             file.delete()
@@ -370,8 +405,8 @@ object LyricsFetcher {
             if (durationAttempt != null) builder.addQueryParameter("duration", durationAttempt.toString())
             try {
                 val body = request(builder.build().toString())
-                return lyricsFromJson(JSONObject(body))
-                    ?.let { LyricsResult(it.first, "LRCLIB", it.second) }
+                val item = JSONObject(body)
+                return lyricsFromJson(item)?.let { LyricsResult(it.first, "LRCLIB", it.second, lrclibUrl(item)) }
             } catch (t: Throwable) {
                 if (t.message?.contains("HTTP 404") != true) throw t
                 // 404: an album or duration mismatch is likely, so retry
@@ -413,7 +448,7 @@ object LyricsFetcher {
                 val score = scoreLrclibCandidate(item, candidateTitle, artist, album, durationMs, parsed.second.isNotEmpty())
                 if (score > bestScore) {
                     bestScore = score
-                    best = LyricsResult(parsed.first, "LRCLIB", parsed.second)
+                    best = LyricsResult(parsed.first, "LRCLIB", parsed.second, lrclibUrl(item))
                 }
             }
             AppLogger.i("LYRICS_FETCH", "LRCLIB search title=\"$candidateTitle\" artist=${candidateArtist.isNotBlank()} results=${array.length()} bestScore=$bestScore")
@@ -436,7 +471,7 @@ object LyricsFetcher {
                     val score = scoreLrclibCandidate(item, title, artist, album, durationMs, parsed.second.isNotEmpty())
                     if (score > bestScore) {
                         bestScore = score
-                        best = LyricsResult(parsed.first, "LRCLIB", parsed.second)
+                        best = LyricsResult(parsed.first, "LRCLIB", parsed.second, lrclibUrl(item))
                     }
                 }
                 AppLogger.i("LYRICS_FETCH", "LRCLIB keyword search results=${array.length()} bestScore=$bestScore")
@@ -522,6 +557,23 @@ object LyricsFetcher {
         .lowercase()
         .replace(Regex("[^\\p{L}\\p{N}]+"), "")
 
+    private fun lrclibUrl(item: JSONObject): String? =
+        item.optLong("id").takeIf { it > 0 }?.let { "https://lrclib.net/api/get/$it" }
+
+    private fun fetchLinked(url: String): LyricsResult? {
+        val address = url.toHttpUrl()
+        if (address.scheme != "https") return null
+        return when (address.host) {
+            "lrclib.net" -> {
+                val parsed = lyricsFromJson(JSONObject(request(url))) ?: return null
+                LyricsResult(parsed.first, "LRCLIB", parsed.second, url)
+            }
+            "api.lyrics.ovh" -> JSONObject(request(url)).optString("lyrics").trim()
+                .takeIf { it.isNotBlank() }?.let { LyricsResult(it, "lyrics.ovh", url = url) }
+            else -> null
+        }
+    }
+
     private fun lyricsOvh(title: String, artist: String): LyricsResult? {
         if (artist.isBlank()) return null
         val url = "https://api.lyrics.ovh/v1/" +
@@ -529,7 +581,7 @@ object LyricsFetcher {
             URLEncoder.encode(title.trim(), "UTF-8")
         val body = request(url)
         val text = JSONObject(body).optString("lyrics").trim()
-        return text.takeIf { it.isNotBlank() }?.let { LyricsResult(it, "lyrics.ovh") }
+        return text.takeIf { it.isNotBlank() }?.let { LyricsResult(it, "lyrics.ovh", url = url) }
     }
 
     private fun lyricsFromJson(obj: JSONObject): Pair<String, List<LyricsLine>>? {

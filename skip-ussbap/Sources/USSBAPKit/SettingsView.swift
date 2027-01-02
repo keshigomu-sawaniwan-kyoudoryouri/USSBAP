@@ -228,6 +228,7 @@ struct SettingsView: View {
 // MARK: - Playback settings
 
 struct PlaybackSettingsView: View {
+    @State private var confirmHardwareVolume = false
     @ObservedObject var player: PlayerModel
     @Environment(\.dismiss) private var dismiss
 
@@ -316,6 +317,20 @@ struct PlaybackSettingsView: View {
 
             Toggle("USB DACを直接制御（排他）", isOn: $player.usbBitPerfectEnabled)
                 .tint(Theme.accent)
+            Toggle("USB DIRECTでDACの音量だけを使う", isOn: Binding(
+                get: { player.usbHardwareVolumeOnly },
+                set: { enabled in
+                    if enabled { confirmHardwareVolume = true }
+                    else { player.usbHardwareVolumeOnly = false }
+                }
+            ))
+            .tint(Theme.accent)
+            .confirmationDialog("USB DACの音量を下げてください", isPresented: $confirmHardwareVolume) {
+                Button("DACの音量だけを使う") { player.usbHardwareVolumeOnly = true }
+                Button("キャンセル", role: .cancel) {}
+            } message: {
+                Text("USB直接出力ではAndroidの音量調整が無効になります。音量が急に上がる場合があります。DACやアンプ側で先に音量を下げてください。")
+            }
             infoRow("デバイス", player.outputDetail)
             if !player.usbCapability.isEmpty {
                 Text(player.usbCapability)
@@ -328,7 +343,7 @@ struct PlaybackSettingsView: View {
                     .foregroundColor(Theme.accent)
             }
             infoRow("ACTIVE ROUTE", player.activeRouteText.uppercased())
-            if player.current != nil && player.routeLine.contains("BIT-PERFECT") {
+            if player.current != nil && player.routeLine.contains("USB DIRECT") {
                 Button("この曲を標準出力で続ける") { player.resumeOnSystemOutput() }
                     .foregroundColor(Theme.accent)
             }
@@ -346,6 +361,8 @@ struct PlaybackSettingsView: View {
 
     private var playbackCard: some View {
         ShellCard {
+            Toggle("プレイリストでは端末内の音源を優先", isOn: $player.preferLocalPlaylistAudio)
+                .tint(Theme.accent)
             Toggle("標準出力でギャップレス再生を優先", isOn: $player.gaplessPreferred)
                 .tint(Theme.accent)
             Text("対応する連続トラックで有効です。USBビットパーフェクト、ALAC・DSDの専用経路は対象外です。")

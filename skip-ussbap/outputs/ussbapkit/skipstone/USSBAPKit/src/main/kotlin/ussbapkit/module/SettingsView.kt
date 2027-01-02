@@ -367,6 +367,12 @@ internal class SettingsView: View {
 // MARK: - Playback settings
 
 internal class PlaybackSettingsView: View {
+    private var confirmHardwareVolume: Boolean
+        get() = _confirmHardwareVolume.wrappedValue
+        set(newValue) {
+            _confirmHardwareVolume.wrappedValue = newValue
+        }
+    private var _confirmHardwareVolume: skip.ui.State<Boolean>
     internal var player: PlayerModel
         get() = _player.wrappedValue
         set(newValue) {
@@ -420,7 +426,11 @@ internal class PlaybackSettingsView: View {
     }
 
     @Composable
+    @Suppress("UNCHECKED_CAST")
     override fun Evaluate(context: ComposeContext, options: Int): kotlin.collections.List<Renderable> {
+        val rememberedconfirmHardwareVolume by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_confirmHardwareVolume) }
+        _confirmHardwareVolume = rememberedconfirmHardwareVolume
+
         this.dismiss = EnvironmentValues.shared.dismiss
 
         return super.Evaluate(context, options)
@@ -482,6 +492,26 @@ internal class PlaybackSettingsView: View {
 
                     Toggle(LocalizedStringKey(stringLiteral = "USB DACを直接制御（排他）"), isOn = Binding({ _player.wrappedValue.usbBitPerfectEnabled }, { it -> _player.wrappedValue.usbBitPerfectEnabled = it }))
                         .tint(Theme.accent).Compose(composectx)
+                    Toggle(LocalizedStringKey(stringLiteral = "USB DIRECTでDACの音量だけを使う"), isOn = Binding(get = { -> player.usbHardwareVolumeOnly }, set = { enabled ->
+                        if (enabled) {
+                            confirmHardwareVolume = true
+                        } else {
+                            player.usbHardwareVolumeOnly = false
+                        }
+                    }))
+                        .tint(Theme.accent)
+                        .confirmationDialog(LocalizedStringKey(stringLiteral = "USB DACの音量を下げてください"), isPresented = Binding({ _confirmHardwareVolume.wrappedValue }, { it -> _confirmHardwareVolume.wrappedValue = it }), actions = { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                Button(LocalizedStringKey(stringLiteral = "DACの音量だけを使う")) { -> player.usbHardwareVolumeOnly = true }.Compose(composectx)
+                                Button(LocalizedStringKey(stringLiteral = "キャンセル"), role = ButtonRole.cancel) { ->  }.Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }, message = { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                Text(LocalizedStringKey(stringLiteral = "USB直接出力ではAndroidの音量調整が無効になります。音量が急に上がる場合があります。DACやアンプ側で先に音量を下げてください。")).Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }).Compose(composectx)
                     infoRow("デバイス", player.outputDetail).Compose(composectx)
                     if (!player.usbCapability.isEmpty) {
                         Text(player.usbCapability)
@@ -494,7 +524,7 @@ internal class PlaybackSettingsView: View {
                             .foregroundColor(Theme.accent).Compose(composectx)
                     }
                     infoRow("ACTIVE ROUTE", player.activeRouteText.uppercased()).Compose(composectx)
-                    if (player.current != null && player.routeLine.contains("BIT-PERFECT")) {
+                    if (player.current != null && player.routeLine.contains("USB DIRECT")) {
                         Button(LocalizedStringKey(stringLiteral = "この曲を標準出力で続ける")) { -> player.resumeOnSystemOutput() }
                             .foregroundColor(Theme.accent).Compose(composectx)
                     }
@@ -516,6 +546,8 @@ internal class PlaybackSettingsView: View {
         get() {
             return ShellCard { ->
                 ComposeBuilder { composectx: ComposeContext ->
+                    Toggle(LocalizedStringKey(stringLiteral = "プレイリストでは端末内の音源を優先"), isOn = Binding({ _player.wrappedValue.preferLocalPlaylistAudio }, { it -> _player.wrappedValue.preferLocalPlaylistAudio = it }))
+                        .tint(Theme.accent).Compose(composectx)
                     Toggle(LocalizedStringKey(stringLiteral = "標準出力でギャップレス再生を優先"), isOn = Binding({ _player.wrappedValue.gaplessPreferred }, { it -> _player.wrappedValue.gaplessPreferred = it }))
                         .tint(Theme.accent).Compose(composectx)
                     Text(LocalizedStringKey(stringLiteral = "対応する連続トラックで有効です。USBビットパーフェクト、ALAC・DSDの専用経路は対象外です。"))
@@ -877,8 +909,12 @@ internal class PlaybackSettingsView: View {
         .padding(Edge.Set.top, 7.0)
     }
 
-    constructor(player: PlayerModel) {
+    private constructor(confirmHardwareVolume: Boolean = false, player: PlayerModel, privatep: Nothing? = null) {
+        this._confirmHardwareVolume = skip.ui.State(confirmHardwareVolume)
         this._player = skip.ui.Bindable(player)
+    }
+
+    constructor(player: PlayerModel): this(player = player, privatep = null) {
     }
 }
 

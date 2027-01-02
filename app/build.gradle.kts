@@ -17,10 +17,10 @@ android {
 
     defaultConfig {
         applicationId = "com.jin.bitperfect"
-        minSdk = 34
+        minSdk = 29
         targetSdk = 35
-        versionCode = 32
-        versionName = "1.8.12"
+        versionCode = 33
+        versionName = "1.8.13"
         ndk { abiFilters += "arm64-v8a" }
     }
 

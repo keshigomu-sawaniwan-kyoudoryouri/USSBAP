@@ -197,6 +197,9 @@ open class PlayerBridge {
 
     // MARK: Audio settings
 
+    open func setUsbHardwareVolumeOnly(_ enabled: Bool) {}
+    open func setPreferLocalPlaylistAudio(_ enabled: Bool) {}
+
     open func setUsbBitPerfectEnabled(_ enabled: Bool) {
     }
 

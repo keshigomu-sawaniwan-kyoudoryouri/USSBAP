@@ -453,9 +453,12 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         }
     }
 
+    @Volatile private var localPlaybackItems = emptyList<MusicItem>()
+
     override fun reloadLibrary() {
         bgExecutor.execute {
             val local = try { db.loadAll() } catch (t: Throwable) { AppLogger.w("BRIDGE", "library load failed", t); emptyList() }
+            localPlaybackItems = local
             val downloads = SecureDownloadManager.list(context).map { downloadedTrack(it) }
             val tracks = local.map { register(it) } + downloads
             mainHandler.post { PlayerModel.shared.didLoadLibrary(tracks.let { skip.lib.Array(it) }) }
@@ -746,6 +749,15 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         // YouTube streams played without a context keep the fast
         // single-stream path (search results, decks, etc.).
         if (item.format == "YT_STREAM" && requested.size < 2) {
+            val local = if (requested.isEmpty()) item else preferredPlaylistItems(listOf(item)).first()
+            if (local != item) {
+                val c = controller ?: return
+                currentContextSongs = listOf(item)
+                c.setMediaItem(buildMediaItem(local))
+                c.prepare()
+                if (autoplay) c.play()
+                return
+            }
             if (!autoplay) return
             val id = item.videoIdOrNull() ?: return
             startSingleYouTube(YouTubeVideo(id, item.title, item.artist,
@@ -771,7 +783,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                 }
             }
             currentContextSongs = context
-            val mediaItems = context.map { if (it.format == "YT_STREAM") buildQueuedStreamMediaItem(it) else buildMediaItem(it) }
+            val mediaItems = preferredPlaylistItems(context).map { if (it.format == "YT_STREAM") buildQueuedStreamMediaItem(it) else buildMediaItem(it) }
             val startIndex = context.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
             c.setMediaItems(mediaItems, startIndex, 0)
             c.prepare()
@@ -1019,9 +1031,27 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         }
     }
 
+    private fun preferredPlaylistItems(items: List<MusicItem>): List<MusicItem> {
+        if (items.none { it.format == "YT_STREAM" } || !context
+                .getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
+                .getBoolean("prefer_local_playlist_audio", true)) return items
+        val downloaded = SecureDownloadManager.list(context).filterNot { it.video }
+            .sortedBy { it.quality }
+            .groupBy { YtUrlParser.parse(it.sourceUrl).videoId }
+        val local = localPlaybackItems.groupBy { it.title.trim().lowercase() }
+        return items.map { song ->
+            val id = song.videoIdOrNull() ?: return@map song
+            downloaded[id]?.firstOrNull()?.let(::downloadedMusicItem)
+                ?: local[song.title.trim().lowercase()]?.firstOrNull {
+                    song.artist.isNotBlank() && it.artist.trim().equals(song.artist.trim(), ignoreCase = true) &&
+                        song.duration > 0 && it.duration > 0 && kotlin.math.abs(it.duration - song.duration) <= 3_000L
+                } ?: song
+        }
+    }
+
     override fun play(tracks: skip.lib.Array<Track>, startingAt: Int) {
         val c = controller ?: return
-        val items = tracks.mapNotNull { itemFor(it) }
+        val items = preferredPlaylistItems(tracks.mapNotNull { itemFor(it) })
         if (items.isEmpty()) return
         currentContextSongs = items
         val mediaItems = items.map { if (it.format == "YT_STREAM") buildQueuedStreamMediaItem(it) else buildMediaItem(it) }
@@ -1036,7 +1066,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         // Queue-shuffle style: randomize the queue itself once, then play it
         // sequentially (the player's own shuffle stays off so the visible
         // queue order is the play order).
-        val items = tracks.mapNotNull { itemFor(it) }.shuffled()
+        val items = preferredPlaylistItems(tracks.mapNotNull { itemFor(it) }).shuffled()
         if (items.isEmpty()) return
         currentContextSongs = items
         val mediaItems = items.map { if (it.format == "YT_STREAM") buildQueuedStreamMediaItem(it) else buildMediaItem(it) }
@@ -1701,9 +1731,15 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     // Lyrics
     // ------------------------------------------------------------------
 
+    private var lyricsRequest = 0L
+
     override fun loadLyrics(title: String, artist: String, album: String, duration: Double, force: Boolean) {
-        LyricsFetcher.fetch(context, title, artist, album, (duration * 1000).toLong()) { result, err ->
+        val mediaItem = controller?.currentMediaItem
+        val identity = mediaItem?.localConfiguration?.uri?.toString()
+        val request = ++lyricsRequest
+        LyricsFetcher.fetch(context, title, artist, album, (duration * 1000).toLong(), identity, force) { result, err ->
             mainHandler.post {
+                if (request != lyricsRequest || mediaItem != controller?.currentMediaItem) return@post
                 if (result != null) {
                     val lines = result.lines.map { ussbapkit.module.LyricsLine(time = it.timeMs / 1000.0, text = it.text) }
                     PlayerModel.shared.didReceiveLyrics(LyricsResult(result.text, result.source, lines.let { skip.lib.Array(it) }), LyricsState.loaded)
@@ -2142,6 +2178,16 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         }
     }
 
+    override fun setUsbHardwareVolumeOnly(enabled: Boolean) {
+        context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE).edit()
+            .putBoolean("usb_hardware_volume_only", enabled).apply()
+    }
+
+    override fun setPreferLocalPlaylistAudio(enabled: Boolean) {
+        context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE).edit()
+            .putBoolean("prefer_local_playlist_audio", enabled).apply()
+    }
+
     override fun setGaplessPreferred(enabled: Boolean) {
         context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
             .edit().putBoolean("gapless_preferred", enabled).apply()
@@ -2322,7 +2368,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         val deviceName = usbOutput?.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
         val detail = deviceName ?: if (usbOutput != null) "USB DAC" else "Androidの標準出力"
         val line = when {
-            usbOutput != null && BitPerfectStatus.isActive -> "USB DIRECT · BIT-PERFECT"
+            usbOutput != null && BitPerfectStatus.mode.startsWith("USB DIRECT") -> BitPerfectStatus.mode
             else -> "SYSTEM OUTPUT"
         }
         // The DAC's advertised maximum is a capability, not the current rate.
@@ -2377,6 +2423,9 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             PlayerModel.shared.autoplayRelated = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
                 .getBoolean("autoplay_related", false)
             pushUSBPreference()
+            val prefs = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
+            PlayerModel.shared.usbHardwareVolumeOnly = prefs.getBoolean("usb_hardware_volume_only", true)
+            PlayerModel.shared.preferLocalPlaylistAudio = prefs.getBoolean("prefer_local_playlist_audio", true)
             PlayerModel.shared.gaplessPreferred = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
                 .getBoolean("gapless_preferred", false)
             pushDauStatus(controller?.isPlaying == true)

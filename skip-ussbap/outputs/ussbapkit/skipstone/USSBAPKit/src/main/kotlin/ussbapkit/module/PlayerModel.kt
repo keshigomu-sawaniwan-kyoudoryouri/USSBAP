@@ -736,6 +736,32 @@ class PlayerModel: ObservableObject {
             usbDiagnostic = diagnostic
         }
     }
+    var usbHardwareVolumeOnly: Boolean
+        get() = _usbHardwareVolumeOnly.wrappedValue
+        set(newValue) {
+            val oldValue = this.usbHardwareVolumeOnly
+            objectWillChange.send()
+            _usbHardwareVolumeOnly.wrappedValue = newValue
+            if (!suppresssideeffects) {
+                if (oldValue != usbHardwareVolumeOnly) {
+                    sharedPlayerBridge?.setUsbHardwareVolumeOnly(usbHardwareVolumeOnly)
+                }
+            }
+        }
+    var _usbHardwareVolumeOnly: skip.model.Published<Boolean> = skip.model.Published(true)
+    var preferLocalPlaylistAudio: Boolean
+        get() = _preferLocalPlaylistAudio.wrappedValue
+        set(newValue) {
+            val oldValue = this.preferLocalPlaylistAudio
+            objectWillChange.send()
+            _preferLocalPlaylistAudio.wrappedValue = newValue
+            if (!suppresssideeffects) {
+                if (oldValue != preferLocalPlaylistAudio) {
+                    sharedPlayerBridge?.setPreferLocalPlaylistAudio(preferLocalPlaylistAudio)
+                }
+            }
+        }
+    var _preferLocalPlaylistAudio: skip.model.Published<Boolean> = skip.model.Published(true)
     var gaplessPreferred: Boolean
         get() = _gaplessPreferred.wrappedValue
         set(newValue) {

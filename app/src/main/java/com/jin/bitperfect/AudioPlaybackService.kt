@@ -38,7 +38,6 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.arthenica.ffmpegkit.FFmpegKit
@@ -200,8 +199,6 @@ class AudioPlaybackService : MediaSessionService() {
                     .setAudioProcessors(arrayOf(dauProcessor))
                     .build()
             }
-        }.setMediaCodecSelector { m, _, _ ->
-            if (currentBackend == PlaybackBackend.FFMPEG) emptyList() else MediaCodecSelector.DEFAULT.getDecoderInfos(m, false, false)
         }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         
         val routingDataSource = RoutingDataSourceFactory(this)
@@ -495,7 +492,7 @@ class AudioPlaybackService : MediaSessionService() {
             (isFlacLocal && !gaplessEnabled() && isHighResLocal(m.localConfiguration?.uri))
         AppLogger.i("PLAYER", ">>> Transition: ${m.mediaMetadata.title} (ALAC=$isAlac DSD=$isDsd YT=$isYtStream COMPRESSED=$isCompressed USB=$usbConnected bypass=$useBypass)")
 
-        ownsExoTransport = requestUsb || (previouslyOwnedTransport && useBypass)
+        ownsExoTransport = useBypass
         exoPlayer?.let { player ->
             if (ownsExoTransport) player.pause()
             if (ownsExoTransport != previouslyOwnedTransport) {
@@ -770,7 +767,7 @@ class AudioPlaybackService : MediaSessionService() {
                 invalidatePlayerState()
             }
             AlacPlaybackState.PREPARING -> alacPaused = false
-            AlacPlaybackState.IDLE, AlacPlaybackState.STOPPING ->
+            AlacPlaybackState.IDLE, AlacPlaybackState.STOPPING, AlacPlaybackState.ERROR ->
                 currentAlacItem?.let { configurePlaybackItem(it) }
             else -> Unit
         }
@@ -829,13 +826,27 @@ class AudioPlaybackService : MediaSessionService() {
         }
     }
 
+    private fun scaleUsbPcm(buffer: ByteArray, offset: Int, end: Int, bits: Int, gain: Float) {
+        val width = bits / 8
+        for (index in offset until end step width) {
+            var sample = buffer[index + width - 1].toInt()
+            for (byte in width - 2 downTo 0) {
+                sample = (sample shl 8) or (buffer[index + byte].toInt() and 0xff)
+            }
+            val scaled = (sample.toDouble() * gain).toInt()
+            for (byte in 0 until width) buffer[index + byte] = (scaled shr (byte * 8)).toByte()
+        }
+    }
+
     private fun startBypassPlayback(
         item: MediaItem,
         startPositionMs: Long = 0L,
         startPaused: Boolean = false,
         forcePcmRate: Int? = null,
         allowUsb: Boolean = false,
-        usbFallbackReason: String? = null
+        usbFallbackReason: String? = null,
+        usbStartupRetry: Boolean = true,
+        systemOutputRetry: Boolean = true
     ) {
         // 1. 以前のセッションを停止
         stopBypass()
@@ -869,6 +880,8 @@ class AudioPlaybackService : MediaSessionService() {
             var exitReason = "unknown"
             var loopError: Throwable? = null
             var playedPositionMs = startOffsetMs
+            var usbConfirmed = false
+            var outputFrameBytes = 4
 
             try {
                 AppLogger.i(
@@ -888,8 +901,16 @@ class AudioPlaybackService : MediaSessionService() {
                 val localInput = File(cacheDir, "bypass_input_${localSessionId}.audio")
                 tempInput = localInput
                 contentResolver.openInputStream(uri)?.use { input ->
-                    localInput.outputStream().use { output -> input.copyTo(output, 128 * 1024) }
+                    localInput.outputStream().use { output ->
+                        val copyBuffer = ByteArray(128 * 1024)
+                        while (!alacStopRequested && localSessionId == currentAlacSessionId) {
+                            val count = input.read(copyBuffer)
+                            if (count < 0) break
+                            output.write(copyBuffer, 0, count)
+                        }
+                    }
                 } ?: error("Cannot open audio file")
+                if (alacStopRequested || localSessionId != currentAlacSessionId) return@Thread
                 val inputPath = localInput.absolutePath
                 val ssArg = if (startOffsetMs > 0L) {
                     "-ss ${startOffsetMs / 1000.0} "
@@ -925,6 +946,7 @@ class AudioPlaybackService : MediaSessionService() {
                     if (!alacPaused) usbWakeLock?.acquire()
                 }
                 val bitDepth = if (direct != null) sourceSpec.bitDepth else 16
+                outputFrameBytes = 2 * (bitDepth / 8)
                 if (direct == null) {
                     val ch = AudioFormat.CHANNEL_OUT_STEREO
                     val encoding = AudioFormat.ENCODING_PCM_16BIT
@@ -962,7 +984,7 @@ class AudioPlaybackService : MediaSessionService() {
                         alacState = AlacPlaybackState.PAUSED
                     } else {
                         outputTrack?.play()
-                        alacState = AlacPlaybackState.PLAYING
+                        if (direct == null) alacState = AlacPlaybackState.PLAYING
                     }
                     invalidatePlayerState(seekDiscontinuity = startOffsetMs > 0L)
                     AppLogger.i(
@@ -984,7 +1006,11 @@ class AudioPlaybackService : MediaSessionService() {
                         var lastProgressAt = android.os.SystemClock.elapsedRealtime()
                         var lastPcmAt = lastProgressAt
                         var lastPlayedFrames = 0L
-                        var routeConfirmed = false
+                        val writeThreshold = if (direct == null) frameBytes else
+                            (sr / 50).coerceIn(1, 4096) * frameBytes
+                        val playbackPrefs = getSharedPreferences("BitPerfectPrefs", MODE_PRIVATE)
+                        var volumeCheckAt = 0L
+                        var usbGain = 1f
                         var filled = 0
                         var writeFailed = false
                         while (!alacStopRequested && localSessionId == currentAlacSessionId) {
@@ -999,7 +1025,7 @@ class AudioPlaybackService : MediaSessionService() {
                             if (usbWakeLock?.isHeld == false) usbWakeLock?.acquire()
                             if (outputTrack?.playState == AudioTrack.PLAYSTATE_PAUSED) outputTrack.play()
 
-                            val read = if (filled >= frameBytes) 0 else try {
+                            val read = if (filled >= writeThreshold) 0 else try {
                                 Os.read(pcmInput, buffer, filled, buffer.size - filled)
                             } catch (e: ErrnoException) {
                                 if (e.errno == OsConstants.EAGAIN) 0 else throw e
@@ -1007,18 +1033,22 @@ class AudioPlaybackService : MediaSessionService() {
                             if (read > 0) {
                                 filled += read
                                 lastPcmAt = android.os.SystemClock.elapsedRealtime()
-                            } else if (filled < frameBytes) {
+                            }
+                            if (filled < writeThreshold) {
                                 val session = checkNotNull(ffSession)
-                                if (session.state.name in setOf("COMPLETED", "FAILED")) {
-                                    exitReason = if (session.returnCode?.value == 0) "pcm_eof" else "pcm_decoder_failed"
-                                    break
+                                if (read <= 0 && session.state.name in setOf("COMPLETED", "FAILED")) {
+                                    if (filled < frameBytes) {
+                                        exitReason = if (session.returnCode?.value == 0) "pcm_eof" else "pcm_decoder_failed"
+                                        break
+                                    }
+                                } else {
+                                    if (android.os.SystemClock.elapsedRealtime() - lastPcmAt >= 5_000L) {
+                                        exitReason = "pcm_decoder_stalled"
+                                        break
+                                    }
+                                    if (read <= 0) Thread.sleep(2)
+                                    continue
                                 }
-                                if (android.os.SystemClock.elapsedRealtime() - lastPcmAt >= 5_000L) {
-                                    exitReason = "pcm_decoder_stalled"
-                                    break
-                                }
-                                Thread.sleep(5)
-                                continue
                             }
                             val frames = filled / frameBytes
                             if (frames <= 0) continue
@@ -1036,6 +1066,18 @@ class AudioPlaybackService : MediaSessionService() {
                                 localSessionId == currentAlacSessionId && !alacPaused
                             ) {
                                 val res = if (direct != null) {
+                                    val now = android.os.SystemClock.elapsedRealtime()
+                                    if (now >= volumeCheckAt) {
+                                        volumeCheckAt = now + 100
+                                        usbGain = if (playbackPrefs.getBoolean("usb_hardware_volume_only", true)) 1f
+                                        else if (systemAudioManager.isStreamMute(AudioManager.STREAM_MUSIC)) 0f
+                                        else {
+                                            val volume = systemAudioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                            val max = systemAudioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                            (volume.toFloat() / max).coerceIn(0f, 1f)
+                                        }
+                                    }
+                                    if (usbGain < 1f) scaleUsbPcm(buffer, offset, chunkBytes, bitDepth, usbGain)
                                     direct.write(buffer, offset, chunkBytes - offset)
                                 } else {
                                     checkNotNull(outputTrack).write(checkNotNull(pcm), pcm.remaining(), AudioTrack.WRITE_NON_BLOCKING)
@@ -1055,11 +1097,21 @@ class AudioPlaybackService : MediaSessionService() {
                                     playedPositionMs = startOffsetMs + playedFrames * 1000L / sr
                                     ffmpegPositionMs = playedPositionMs
                                     lastProgressAt = now
-                                    if (direct != null && !routeConfirmed) {
-                                        routeConfirmed = true
-                                        BitPerfectStatus.isActive = true
-                                        BitPerfectStatus.mode = "USB DIRECT · BIT-PERFECT"
-                                        BitPerfectStatus.usbDiagnostic = "アプリがUSB DACを占有し、整数PCMを直接送信しています。"
+                                    if (direct != null) {
+                                        val bitPerfect = usbGain == 1f
+                                        if (alacState == AlacPlaybackState.PREPARING && !alacPaused &&
+                                            localSessionId == currentAlacSessionId) {
+                                            alacState = AlacPlaybackState.PLAYING
+                                            invalidatePlayerState()
+                                        }
+                                        if (!usbConfirmed || BitPerfectStatus.isActive != bitPerfect) {
+                                            usbConfirmed = true
+                                            BitPerfectStatus.isActive = bitPerfect
+                                            BitPerfectStatus.mode = if (bitPerfect) "USB DIRECT · BIT-PERFECT" else "USB DIRECT · SOFTWARE VOLUME"
+                                            BitPerfectStatus.usbDiagnostic = if (bitPerfect)
+                                                "アプリがUSB DACを占有し、整数PCMを直接送信しています。"
+                                            else "Androidのメディア音量に合わせてUSB PCMを減衰しています。"
+                                        }
                                     }
                                 }
                                 if (now - lastProgressAt >= 2_500L) {
@@ -1114,14 +1166,16 @@ class AudioPlaybackService : MediaSessionService() {
                 if (localSessionId == currentAlacSessionId) alacState = AlacPlaybackState.ERROR
             } finally {
                 var reachedEnd = exitReason.startsWith("pcm_eof") && totalWritten > 0
-                val closeError = runCatching { directUsb?.close(reachedEnd && !alacStopRequested) }.exceptionOrNull()
+                val closeError = runCatching { directUsb?.close(if (reachedEnd && !alacStopRequested && localSessionId == currentAlacSessionId) totalWritten / outputFrameBytes else null) }.exceptionOrNull()
                 if (usbWakeLock?.isHeld == true) usbWakeLock?.release()
                 if (closeError != null) {
                     AppLogger.w("USB", "USB teardown failed", closeError)
                     reachedEnd = false
                     exitReason = "usb_drain_failed"
                 }
-                val retry = directUsb != null && !reachedEnd && !alacStopRequested &&
+                val retrySystem = audioTrack != null && systemOutputRetry &&
+                    (exitReason.startsWith("audiowrite_error") || exitReason == "audio_output_stalled_or_disconnected")
+                val retry = (directUsb != null || retrySystem) && !reachedEnd && !alacStopRequested &&
                     localSessionId == currentAlacSessionId
                 val paused = alacPaused
                 cleanupAlac(
@@ -1140,9 +1194,13 @@ class AudioPlaybackService : MediaSessionService() {
                 if (retry) {
                     mainHandler.post {
                         if (localSessionId == currentAlacSessionId && !alacStopRequested) {
-                            AppLogger.w("BITPERFECT", "USB playback failed ($exitReason); resuming through the system mixer")
-                            startBypassPlayback(item, playedPositionMs, paused, forcePcmRate, allowUsb = false,
-                                usbFallbackReason = "USB直接転送が中断されたため、再生位置付近から標準出力に切り替えます。")
+                            val retryDirect = directUsb != null && usbStartupRetry && !usbConfirmed
+                            AppLogger.w("BITPERFECT", "USB playback failed ($exitReason); retryDirect=$retryDirect")
+                            startBypassPlayback(item, playedPositionMs, paused, forcePcmRate, allowUsb = retryDirect,
+                                usbFallbackReason = if (directUsb != null && !retryDirect)
+                                    "USB直接転送が中断されたため、再生位置付近から標準出力に切り替えます。"
+                                else usbFallbackReason,
+                                usbStartupRetry = false, systemOutputRetry = !retrySystem)
                         }
                     }
                 }

@@ -97,10 +97,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        registerReceiver(usbConnectionEvents, IntentFilter().apply {
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
+        androidx.core.content.ContextCompat.registerReceiver(this, usbConnectionEvents, IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
-        }, Context.RECEIVER_EXPORTED)
+        }, androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
         initYouTubeStack()
         registerPlayerBridge(bridge)
         ArtworkCacheShared = USSBAPArtworkCache(this)

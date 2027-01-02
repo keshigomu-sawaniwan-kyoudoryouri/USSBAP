@@ -262,8 +262,10 @@ internal class AppUpdateController(
             require(actual.equals(expected, ignoreCase = true)) { "APK checksum mismatch" }
         }
         val manager = activity.packageManager
-        val flags = PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+        val flags = PackageManager.GET_SIGNING_CERTIFICATES
+        @Suppress("DEPRECATION")
         val installed = manager.getPackageInfo(activity.packageName, flags)
+        @Suppress("DEPRECATION")
         val update = manager.getPackageArchiveInfo(file.absolutePath, flags) ?: throw IOException("Invalid APK")
         val installedSigners = installed.signingInfo?.apkContentsSigners?.toSet().orEmpty()
         val updateSigners = update.signingInfo?.apkContentsSigners?.toSet().orEmpty()
