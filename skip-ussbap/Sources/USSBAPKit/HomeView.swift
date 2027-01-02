@@ -7,7 +7,7 @@ struct HomeView: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            LazyVStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 22) {
                 if player.current != nil {
                     NowPlayingCard(player: player)
                 }
@@ -30,25 +30,28 @@ struct HomeView: View {
                 }
 
                 if !player.recentTracks.isEmpty {
-                    DeckSectionTitle(text: "最近再生した曲")
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: 12) {
-                            ForEach(Array(player.recentTracks.prefix(12))) { track in
-                                Button(action: { player.select(track) }) {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        ArtworkView(track: track, size: 104, corner: 8)
-                                        Text(track.title)
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .foregroundColor(.white)
-                                            .lineLimit(2)
-                                        Text(track.artist)
-                                            .font(.system(size: 10))
-                                            .foregroundColor(Theme.secondaryText)
-                                            .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 10) {
+                        DeckSectionTitle(text: "最近再生した曲")
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(alignment: .top, spacing: 12) {
+                                ForEach(Array(player.recentTracks.prefix(12))) { track in
+                                    Button(action: { player.select(track) }) {
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            ArtworkView(track: track, size: 104, corner: 8)
+                                            Text(track.title)
+                                                .font(.system(size: 12, weight: .semibold))
+                                                .foregroundColor(.white)
+                                                .lineLimit(2)
+                                                .frame(height: 34, alignment: .topLeading)
+                                            Text(track.artist)
+                                                .font(.system(size: 12))
+                                                .foregroundColor(Theme.secondaryText)
+                                                .lineLimit(1)
+                                        }
+                                        .frame(width: 104, alignment: .leading)
                                     }
-                                    .frame(width: 104, alignment: .leading)
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                     }

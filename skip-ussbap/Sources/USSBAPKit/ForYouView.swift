@@ -52,7 +52,7 @@ struct ForYouView: View {
 
     private func musicPageContent(_ page: SearchView.MusicPage) -> some View {
         ScrollView(showsIndicators: false) {
-            LazyVStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: 20) {
                 if page == .home {
                     HStack {
                         DeckSectionTitle(text: "ホームフィード")
@@ -527,12 +527,12 @@ struct ForYouView: View {
                                             .font(.system(size: 13, weight: .semibold))
                                             .foregroundColor(.white)
                                             .lineLimit(2)
-                                        if !item.subtitle.isEmpty {
-                                            Text(item.subtitle)
-                                                .font(.system(size: 11))
-                                                .foregroundColor(Theme.secondaryText)
-                                                .lineLimit(1)
-                                        }
+                                            .frame(height: 34, alignment: .topLeading)
+                                        Text(item.subtitle)
+                                            .font(.system(size: 12))
+                                            .foregroundColor(Theme.secondaryText)
+                                            .lineLimit(1)
+                                            .frame(height: 16, alignment: .leading)
                                     }
                                     .frame(width: 112, alignment: .leading)
                                     .padding(8)
@@ -775,25 +775,19 @@ struct YouTubeCollectionTrackRow: View {
     @State private var choosingPlaylist = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Theme.trackRowSpacing) {
             Button(action: onPlay) {
-                HStack(spacing: 10) {
+                HStack(spacing: Theme.trackRowSpacing) {
                     if let source = video.thumbnailURL, let url = URL(string: source) {
                         AsyncImage(url: url, scale: 1.0, content: { image in
                             image.resizable().aspectRatio(contentMode: ContentMode.fill)
                         }, placeholder: { artworkPlaceholder })
-                        .frame(width: 46, height: 46)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .frame(width: Theme.trackArtworkSize, height: Theme.trackArtworkSize)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.trackArtworkCorner))
                     } else {
-                        artworkPlaceholder.frame(width: 46, height: 46)
+                        artworkPlaceholder.frame(width: Theme.trackArtworkSize, height: Theme.trackArtworkSize)
                     }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(video.title).foregroundColor(.white).lineLimit(2)
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(video.channel).foregroundColor(Theme.secondaryText).lineLimit(1)
-                            .font(.system(size: 11))
-                    }
-                    Spacer(minLength: 0)
+                    TrackRowLabels(title: video.title, detail: video.channel)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -810,11 +804,11 @@ struct YouTubeCollectionTrackRow: View {
                 Button("ダウンロード") { player.downloadYouTube(video, autoplay: false) }
             } label: {
                 Image(systemName: "line.3.horizontal")
-                    .foregroundColor(Theme.accent).frame(width: 44, height: 44)
+                    .foregroundColor(Theme.secondaryText).frame(width: 44, height: 44)
             }
             .accessibilityLabel("曲の操作")
         }
-        .padding(.vertical, 4)
+        .frame(minHeight: 58)
         .sheet(isPresented: $choosingPlaylist) {
             VStack(alignment: .leading, spacing: 12) {
                 DeckSectionTitle(text: "プレイリストに追加")

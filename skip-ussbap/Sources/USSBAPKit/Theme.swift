@@ -9,11 +9,14 @@ enum Theme {
     static let tabPill = Color(red: 0.130, green: 0.160, blue: 0.195)
     static let stroke = Color.white.opacity(0.09)
     static let hairline = Color.white.opacity(0.10)
+    static let trackArtworkSize: CGFloat = 44
+    static let trackArtworkCorner: CGFloat = 6
+    static let trackRowSpacing: CGFloat = 12
     static let accent = Color(red: 0.16, green: 0.84, blue: 1.00)
     static let warn = Color(red: 1.00, green: 0.72, blue: 0.30)
     static let alert = Color(red: 1.00, green: 0.45, blue: 0.45)
-    static let secondaryText = Color.white.opacity(0.55)
-    static let tertiaryText = Color.white.opacity(0.35)
+    static let secondaryText = Color.white.opacity(0.72)
+    static let tertiaryText = Color.white.opacity(0.55)
 }
 
 struct SectionLabel: View {
@@ -118,5 +121,27 @@ struct DeckButtonStyle: ButtonStyle {
                 .stroke(tint.opacity(0.5), lineWidth: prominent ? 0.0 : 1.0)
         )
         .opacity(configuration.isPressed ? 0.6 : 1.0)
+    }
+}
+
+/// Shared hierarchy for tracks in search, library, playlists and the queue.
+struct TrackRowLabels: View {
+    let title: String
+    let detail: String
+    var current: Bool = false
+    var titleLines: Int = 1
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(current ? Theme.accent : .white)
+                .lineLimit(titleLines)
+            Text(detail)
+                .font(.system(size: 12))
+                .foregroundColor(Theme.secondaryText)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

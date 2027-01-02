@@ -318,8 +318,8 @@ internal class SearchView: View {
                         if (showYouTubeSearch) {
                             VStack(spacing = 8.0) { ->
                                 ComposeBuilder { composectx: ComposeContext ->
-                                    ytModePicker.Compose(composectx)
                                     searchField.Compose(composectx)
+                                    ytModePicker.Compose(composectx)
                                     if (ytMode == SearchView.YouTubeSearchMode.normal) {
                                         Picker(LocalizedStringKey(stringLiteral = "検索結果の種類"), selection = Binding({ _catalogFilter.wrappedValue }, { it -> _catalogFilter.wrappedValue = it })) { ->
                                             ComposeBuilder { composectx: ComposeContext ->
@@ -507,7 +507,7 @@ internal class SearchView: View {
 
                     TextField(if (mode == SearchView.SearchMode.local) "曲名・アーティスト名" else (if (ytMode == SearchView.YouTubeSearchMode.presenting) "アーティスト名（Presentingを検索）" else "YouTube で検索"), text = if (mode == SearchView.SearchMode.local) Binding({ _localQuery.wrappedValue }, { it -> _localQuery.wrappedValue = it }) else Binding({ _youtubeQuery.wrappedValue }, { it -> _youtubeQuery.wrappedValue = it }))
                         .focused(Binding({ _searchFocused.wrappedValue }, { it -> _searchFocused.wrappedValue = it }))
-                        .font(Font.system(size = 15.0))
+                        .font(Font.system(size = 16.0))
                         .foregroundColor(Color.white)
                         .tint(Theme.accent)
                         .textInputAutocapitalization(TextInputAutocapitalization.never)
@@ -539,7 +539,7 @@ internal class SearchView: View {
             }
             .padding(Edge.Set.leading, 14.0)
             .padding(Edge.Set.trailing, 6.0)
-            .frame(height = 50.0)
+            .frame(height = 54.0)
             .background(RoundedRectangle(cornerRadius = 12.0, style = RoundedCornerStyle.continuous)
                 .fill(Theme.card))
             .overlay(RoundedRectangle(cornerRadius = 12.0, style = RoundedCornerStyle.continuous)
@@ -858,7 +858,7 @@ internal class SearchView: View {
                                     }
                                 })
                                 .frame(width = 74.0, height = 74.0)
-                                .clipShape(RoundedRectangle(cornerRadius = 4.0, style = RoundedCornerStyle.continuous)).Compose(composectx)
+                                .clipShape(RoundedRectangle(cornerRadius = Theme.trackArtworkCorner, style = RoundedCornerStyle.continuous)).Compose(composectx)
                             } else {
                                 Rectangle().fill(Theme.cardElevated)
                                     .frame(width = 74.0, height = 74.0)
@@ -966,38 +966,27 @@ internal class SearchView: View {
         }
 
     private fun youtubeCard(video: YouTubeVideo): View {
-        return ShellCard(padding = 12.0) { ->
+        return ShellCard(padding = 12.0, bordered = false) { ->
             ComposeBuilder { composectx: ComposeContext ->
-                HStack(alignment = VerticalAlignment.top, spacing = 11.0) { ->
+                HStack(alignment = VerticalAlignment.center, spacing = Theme.trackRowSpacing) { ->
                     ComposeBuilder { composectx: ComposeContext ->
                         youtubeThumbnail(video).Compose(composectx)
 
-                        VStack(alignment = HorizontalAlignment.leading, spacing = 4.0) { ->
-                            ComposeBuilder { composectx: ComposeContext ->
-                                Text(video.title)
-                                    .font(Font.system(size = 15.0, weight = Font.Weight.bold))
-                                    .foregroundColor(Color.white)
-                                    .lineLimit(2).Compose(composectx)
-
-                                Text({
-                                    val str = LocalizedStringKey.StringInterpolation(literalCapacity = 0, interpolationCount = 0)
-                                    str.appendInterpolation(video.channel)
-                                    str.appendLiteral(" · ")
-                                    str.appendInterpolation(video.durationText)
-                                    LocalizedStringKey(stringInterpolation = str)
-                                }())
-                                    .font(Font.system(size = 11.0))
-                                    .foregroundColor(Theme.secondaryText)
-                                    .lineLimit(1).Compose(composectx)
-
-                                Text(LocalizedStringKey(stringLiteral = "YOUTUBE"))
-                                    .font(Font.system(size = 9.0, design = Font.Design.monospaced))
-                                    .foregroundColor(Theme.tertiaryText).Compose(composectx)
-                                ComposeResult.ok
+                        TrackRowLabels(title = video.title, detail = "${video.channel} · ${video.durationText}", titleLines = 2).Compose(composectx)
+                        if (player.downloadProgress[video.id] == null) {
+                            Button(action = { ->
+                                queueVideo = video
+                                showVideoActions = true
+                            }) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Image(systemName = "ellipsis")
+                                        .foregroundColor(Theme.secondaryText)
+                                        .frame(width = 44.0, height = 44.0).Compose(composectx)
+                                    ComposeResult.ok
+                                }
                             }
-                        }.Compose(composectx)
-
-                        Spacer(minLength = 0.0).Compose(composectx)
+                            .accessibilityLabel(LocalizedStringKey(stringLiteral = "曲の操作")).Compose(composectx)
+                        }
                         ComposeResult.ok
                     }
                 }.Compose(composectx)
@@ -1027,25 +1016,9 @@ internal class SearchView: View {
                             .padding(Edge.Set.top, 8.0).Compose(composectx)
                     }
 
-                    HStack(spacing = 7.0) { ->
-                        ComposeBuilder { composectx: ComposeContext ->
-                            compactButton("再生", prominent = true) { -> player.streamYouTube(video) }.Compose(composectx)
-                            Button(action = { ->
-                                queueVideo = video
-                                showVideoActions = true
-                            }) { ->
-                                ComposeBuilder { composectx: ComposeContext ->
-                                    Image(systemName = "ellipsis")
-                                        .frame(width = 44.0, height = 44.0)
-                                        .foregroundColor(Theme.accent).Compose(composectx)
-                                    ComposeResult.ok
-                                }
-                            }
-                            .accessibilityLabel(LocalizedStringKey(stringLiteral = "曲の操作")).Compose(composectx)
-                            ComposeResult.ok
-                        }
-                    }
-                    .padding(Edge.Set.top, 11.0).Compose(composectx)
+                    compactButton("再生", prominent = true) { -> player.streamYouTube(video) }
+                        .frame(maxWidth = 96.0, alignment = Alignment.leading)
+                        .padding(Edge.Set.top, 8.0).Compose(composectx)
                 }
                 ComposeResult.ok
             }
@@ -1083,47 +1056,28 @@ internal class SearchView: View {
                 ComposeResult.ok
             }
         }
-        .frame(width = 108.0, height = 60.0)
+        .frame(width = Theme.trackArtworkSize, height = Theme.trackArtworkSize)
         .clipShape(RoundedRectangle(cornerRadius = 4.0, style = RoundedCornerStyle.continuous))
     }
 
     // MARK: Local result card
 
     private fun resultCard(track: Track, results: Array<Track>): View {
-        return ShellCard(padding = 12.0) { ->
+        return ShellCard(padding = 12.0, bordered = false) { ->
             ComposeBuilder { composectx: ComposeContext ->
-                HStack(alignment = VerticalAlignment.top, spacing = 11.0) { ->
+                HStack(alignment = VerticalAlignment.center, spacing = Theme.trackRowSpacing) { ->
                     ComposeBuilder { composectx: ComposeContext ->
-                        ArtworkView(track = track, size = 74.0, corner = 2.0).Compose(composectx)
-
-                        VStack(alignment = HorizontalAlignment.leading, spacing = 4.0) { ->
+                        ArtworkView(track = track, size = Theme.trackArtworkSize, corner = Theme.trackArtworkCorner).Compose(composectx)
+                        VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
                             ComposeBuilder { composectx: ComposeContext ->
-                                Text(track.title)
-                                    .font(Font.system(size = 15.0, weight = Font.Weight.bold))
-                                    .foregroundColor(Color.white)
-                                    .lineLimit(2).Compose(composectx)
-
-                                Text({
-                                    val str = LocalizedStringKey.StringInterpolation(literalCapacity = 0, interpolationCount = 0)
-                                    str.appendInterpolation(track.artist)
-                                    str.appendLiteral(" · ")
-                                    str.appendInterpolation(track.durationText)
-                                    LocalizedStringKey(stringInterpolation = str)
-                                }())
-                                    .font(Font.system(size = 11.0))
-                                    .foregroundColor(Theme.secondaryText)
-                                    .lineLimit(1).Compose(composectx)
-
+                                TrackRowLabels(title = track.title, detail = "${track.artist} · ${track.durationText}", titleLines = 2).Compose(composectx)
                                 Text(track.formatLine)
-                                    .font(Font.system(size = 9.0, design = Font.Design.monospaced))
+                                    .font(Font.system(size = 11.0))
                                     .foregroundColor(Theme.tertiaryText)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.7).Compose(composectx)
+                                    .lineLimit(1).Compose(composectx)
                                 ComposeResult.ok
                             }
                         }.Compose(composectx)
-
-                        Spacer(minLength = 0.0).Compose(composectx)
                         ComposeResult.ok
                     }
                 }.Compose(composectx)
@@ -1157,14 +1111,14 @@ internal class SearchView: View {
             ComposeBuilder { composectx: ComposeContext ->
                 ZStack { ->
                     ComposeBuilder { composectx: ComposeContext ->
-                        Capsule().fill(Theme.accent.opacity(if (prominent) 1.0 else 0.72)).Compose(composectx)
+                        Capsule().fill(if (prominent) Theme.accent else Theme.cardElevated).Compose(composectx)
                         Text(title)
                             .font(Font.system(size = 11.0, weight = Font.Weight.bold))
-                            .foregroundColor(Color.black.opacity(0.9)).Compose(composectx)
+                            .foregroundColor(if (prominent) Color.black.opacity(0.9) else Theme.secondaryText).Compose(composectx)
                         ComposeResult.ok
                     }
                 }
-                .frame(height = 30.0)
+                .frame(height = 34.0)
                 .frame(maxWidth = Double.infinity).Compose(composectx)
                 ComposeResult.ok
             }

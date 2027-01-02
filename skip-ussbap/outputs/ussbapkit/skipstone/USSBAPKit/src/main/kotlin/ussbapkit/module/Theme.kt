@@ -26,11 +26,14 @@ internal enum class Theme {
         internal val tabPill = Color(red = 0.130, green = 0.160, blue = 0.195)
         internal val stroke = Color.white.opacity(0.09)
         internal val hairline = Color.white.opacity(0.10)
+        internal val trackArtworkSize: Double = 44.0
+        internal val trackArtworkCorner: Double = 6.0
+        internal val trackRowSpacing: Double = 12.0
         internal val accent = Color(red = 0.16, green = 0.84, blue = 1.00)
         internal val warn = Color(red = 1.00, green = 0.72, blue = 0.30)
         internal val alert = Color(red = 1.00, green = 0.45, blue = 0.45)
-        internal val secondaryText = Color.white.opacity(0.55)
-        internal val tertiaryText = Color.white.opacity(0.35)
+        internal val secondaryText = Color.white.opacity(0.72)
+        internal val tertiaryText = Color.white.opacity(0.55)
     }
 }
 
@@ -218,4 +221,53 @@ internal class DeckButtonStyle: ButtonStyle, MutableStruct {
     override var supdate: ((Any) -> Unit)? = null
     override var smutatingcount = 0
     override fun scopy(): MutableStruct = DeckButtonStyle(prominent, tint)
+}
+
+/// Shared hierarchy for tracks in search, library, playlists and the queue.
+@Suppress("MUST_BE_INITIALIZED")
+internal class TrackRowLabels: View, MutableStruct {
+    internal val title: String
+    internal val detail: String
+    internal var current: Boolean
+        set(newValue) {
+            willmutate()
+            field = newValue
+            didmutate()
+        }
+    internal var titleLines: Int
+        set(newValue) {
+            willmutate()
+            field = newValue
+            didmutate()
+        }
+
+    override fun body(): View {
+        return ComposeBuilder { composectx: ComposeContext ->
+            VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    Text(title)
+                        .font(Font.system(size = 14.0, weight = Font.Weight.semibold))
+                        .foregroundColor(if (current) Theme.accent else Color.white)
+                        .lineLimit(titleLines).Compose(composectx)
+                    Text(detail)
+                        .font(Font.system(size = 12.0))
+                        .foregroundColor(Theme.secondaryText)
+                        .lineLimit(1).Compose(composectx)
+                    ComposeResult.ok
+                }
+            }
+            .frame(maxWidth = Double.infinity, alignment = Alignment.leading).Compose(composectx)
+        }
+    }
+
+    constructor(title: String, detail: String, current: Boolean = false, titleLines: Int = 1) {
+        this.title = title
+        this.detail = detail
+        this.current = current
+        this.titleLines = titleLines
+    }
+
+    override var supdate: ((Any) -> Unit)? = null
+    override var smutatingcount = 0
+    override fun scopy(): MutableStruct = TrackRowLabels(title, detail, current, titleLines)
 }

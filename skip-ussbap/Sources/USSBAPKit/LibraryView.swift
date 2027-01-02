@@ -575,11 +575,12 @@ struct LibraryDetailView: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 if let track {
-                    ArtworkView(track: track, size: 112, corner: 8)
+                    ArtworkView(track: track, corner: 8)
                         .frame(maxWidth: .infinity)
                 }
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold)).foregroundColor(.white).lineLimit(2)
+                    .font(.system(size: 14, weight: .semibold)).foregroundColor(.white).lineLimit(2)
+                    .frame(height: 36, alignment: .topLeading)
                 Text(detail)
                     .font(.system(size: 11)).foregroundColor(Theme.secondaryText).lineLimit(1)
             }
@@ -688,23 +689,12 @@ struct TrackRow: View {
         Button {
             player.select(track, context: context)
         } label: {
-            HStack(spacing: 10) {
-                ArtworkView(track: track, size: 40, corner: 2)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(track.title)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(isCurrent ? Theme.accent : .white)
-                        .lineLimit(1)
-                    Text(track.isStreaming
-                         ? "YouTube · ストリーミング"
-                         : "\(track.artist) · \(track.isDownloaded ? "ダウンロード済み" : "端末内") · \(track.sampleRateText)")
-                        .font(.system(size: 10))
-                        .foregroundColor(Theme.secondaryText)
-                        .lineLimit(1)
-                }
-
-                Spacer()
+            HStack(spacing: Theme.trackRowSpacing) {
+                ArtworkView(track: track, size: Theme.trackArtworkSize, corner: Theme.trackArtworkCorner)
+                let source = track.isStreaming ? "YouTube" : (track.isDownloaded ? "ダウンロード済み" : "端末内")
+                let detail = track.artist.isEmpty ? source : "\(track.artist) · \(source)"
+                let metadata = track.isStreaming ? detail : "\(detail) · \(track.sampleRateText)"
+                TrackRowLabels(title: track.title, detail: metadata, current: isCurrent)
 
                 Text(track.durationText)
                     .font(.system(size: 10, design: .monospaced))
@@ -713,11 +703,11 @@ struct TrackRow: View {
                 Image(systemName: isCurrent && player.isPlaying ? "speaker.wave.2.fill" : "play.fill")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundColor(isCurrent ? Theme.accent : Theme.tertiaryText)
-                    .frame(width: 22)
+                    .frame(width: 28)
             }
         }
         .buttonStyle(.plain)
-        .padding(.vertical, 3)
+        .frame(minHeight: 58)
         .contextMenu {
             Button {
                 player.select(track, context: context)

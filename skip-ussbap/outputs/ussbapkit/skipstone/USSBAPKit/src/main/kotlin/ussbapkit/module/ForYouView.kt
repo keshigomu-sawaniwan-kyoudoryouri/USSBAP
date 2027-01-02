@@ -133,7 +133,7 @@ internal class ForYouView: View, MutableStruct {
     private fun musicPageContent(page: SearchView.MusicPage): View {
         return ScrollView(showsIndicators = false) { ->
             ComposeBuilder { composectx: ComposeContext ->
-                LazyVStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->
+                LazyVStack(alignment = HorizontalAlignment.leading, spacing = 20.0) { ->
                     ComposeBuilder { composectx: ComposeContext ->
                         if (page == SearchView.MusicPage.home) {
                             HStack { ->
@@ -747,13 +747,13 @@ internal class ForYouView: View, MutableStruct {
                                                                             Text(item.title)
                                                                                 .font(Font.system(size = 13.0, weight = Font.Weight.semibold))
                                                                                 .foregroundColor(Color.white)
-                                                                                .lineLimit(2).Compose(composectx)
-                                                                            if (!item.subtitle.isEmpty) {
-                                                                                Text(item.subtitle)
-                                                                                    .font(Font.system(size = 11.0))
-                                                                                    .foregroundColor(Theme.secondaryText)
-                                                                                    .lineLimit(1).Compose(composectx)
-                                                                            }
+                                                                                .lineLimit(2)
+                                                                                .frame(height = 34.0, alignment = Alignment.topLeading).Compose(composectx)
+                                                                            Text(item.subtitle)
+                                                                                .font(Font.system(size = 12.0))
+                                                                                .foregroundColor(Theme.secondaryText)
+                                                                                .lineLimit(1)
+                                                                                .frame(height = 16.0, alignment = Alignment.leading).Compose(composectx)
                                                                             ComposeResult.ok
                                                                         }
                                                                     }
@@ -1193,11 +1193,11 @@ internal class YouTubeCollectionTrackRow: View {
 
     override fun body(): View {
         return ComposeBuilder { composectx: ComposeContext ->
-            HStack(spacing = 10.0) { ->
+            HStack(spacing = Theme.trackRowSpacing) { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     Button(action = onPlay) { ->
                         ComposeBuilder { composectx: ComposeContext ->
-                            HStack(spacing = 10.0) { ->
+                            HStack(spacing = Theme.trackRowSpacing) { ->
                                 ComposeBuilder { composectx: ComposeContext ->
                                     val matchtarget_8 = video.thumbnailURL
                                     if (matchtarget_8 != null) {
@@ -1216,24 +1216,15 @@ internal class YouTubeCollectionTrackRow: View {
                                                     ComposeResult.ok
                                                 }
                                             })
-                                            .frame(width = 46.0, height = 46.0)
-                                            .clipShape(RoundedRectangle(cornerRadius = 6.0)).Compose(composectx)
+                                            .frame(width = Theme.trackArtworkSize, height = Theme.trackArtworkSize)
+                                            .clipShape(RoundedRectangle(cornerRadius = Theme.trackArtworkCorner)).Compose(composectx)
                                         } else {
-                                            artworkPlaceholder.frame(width = 46.0, height = 46.0).Compose(composectx)
+                                            artworkPlaceholder.frame(width = Theme.trackArtworkSize, height = Theme.trackArtworkSize).Compose(composectx)
                                         }
                                     } else {
-                                        artworkPlaceholder.frame(width = 46.0, height = 46.0).Compose(composectx)
+                                        artworkPlaceholder.frame(width = Theme.trackArtworkSize, height = Theme.trackArtworkSize).Compose(composectx)
                                     }
-                                    VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
-                                        ComposeBuilder { composectx: ComposeContext ->
-                                            Text(video.title).foregroundColor(Color.white).lineLimit(2)
-                                                .font(Font.system(size = 13.0, weight = Font.Weight.semibold)).Compose(composectx)
-                                            Text(video.channel).foregroundColor(Theme.secondaryText).lineLimit(1)
-                                                .font(Font.system(size = 11.0)).Compose(composectx)
-                                            ComposeResult.ok
-                                        }
-                                    }.Compose(composectx)
-                                    Spacer(minLength = 0.0).Compose(composectx)
+                                    TrackRowLabels(title = video.title, detail = video.channel).Compose(composectx)
                                     ComposeResult.ok
                                 }
                             }
@@ -1258,7 +1249,7 @@ internal class YouTubeCollectionTrackRow: View {
                     }, label = { ->
                         ComposeBuilder { composectx: ComposeContext ->
                             Image(systemName = "line.3.horizontal")
-                                .foregroundColor(Theme.accent).frame(width = 44.0, height = 44.0).Compose(composectx)
+                                .foregroundColor(Theme.secondaryText).frame(width = 44.0, height = 44.0).Compose(composectx)
                             ComposeResult.ok
                         }
                     })
@@ -1266,7 +1257,7 @@ internal class YouTubeCollectionTrackRow: View {
                     ComposeResult.ok
                 }
             }
-            .padding(Edge.Set.vertical, 4.0)
+            .frame(minHeight = 58.0)
             .sheet(isPresented = Binding({ _choosingPlaylist.wrappedValue }, { it -> _choosingPlaylist.wrappedValue = it })) { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     VStack(alignment = HorizontalAlignment.leading, spacing = 12.0) { ->

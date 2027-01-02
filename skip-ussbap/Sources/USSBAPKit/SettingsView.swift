@@ -234,25 +234,25 @@ struct PlaybackSettingsView: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 18) {
                 header
 
-                DeckSectionTitle(text: "OUTPUT")
+                DeckSectionTitle(text: "出力")
                 outputCard
 
-                DeckSectionTitle(text: "PLAYBACK")
+                DeckSectionTitle(text: "再生")
                 playbackCard
 
                 DeckSectionTitle(text: "歌詞")
                 lyricsSizeCard
 
-                DeckSectionTitle(text: "AI RESTORATION")
+                DeckSectionTitle(text: "AI DAU")
                 aiRestorationCard
 
-                DeckSectionTitle(text: "EQUALIZER")
+                DeckSectionTitle(text: "イコライザー")
                 equalizerCard
 
-                DeckSectionTitle(text: "ANDROID 版の経路")
+                DeckSectionTitle(text: "Androidの再生経路")
                 limitationCard
 
                 Text("EQ オン中は SIGNAL DECK が PROCESSED になり、ビットパーフェクト表示は行いません。")
@@ -294,26 +294,16 @@ struct PlaybackSettingsView: View {
     }
 
     private var outputCard: some View {
-        ShellCard {
-            Text("OUTPUT ROUTE")
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .tracking(0.8)
-                .foregroundColor(Theme.secondaryText)
-
-            Text(player.usbBitPerfectEnabled ? "USB DIRECT 優先" : "SYSTEM AUDIO ROUTE")
+        ShellCard(spacing: 9, bordered: false) {
+            Text(player.usbBitPerfectEnabled ? "USB DIRECT 優先" : "Androidの標準出力")
                 .font(.system(size: 18, weight: .bold, design: .monospaced))
                 .foregroundColor(.white)
                 .padding(.top, 2)
 
-            Text("アプリがUSB DACを占有し、対応するステレオのFLAC・WAV・ALACを直接出力します。許可後に曲を選び直してください。")
+            Text("対応するステレオのFLAC・WAV・ALACを直接出力します。許可後に曲を選び直してください。")
                 .font(.system(size: 11))
                 .foregroundColor(Theme.secondaryText)
                 .padding(.top, 2)
-
-            Rectangle()
-                .fill(Theme.hairline)
-                .frame(height: 1)
-                .padding(.vertical, 10)
 
             Toggle("USB DACを直接制御（排他）", isOn: $player.usbBitPerfectEnabled)
                 .tint(Theme.accent)
@@ -342,7 +332,7 @@ struct PlaybackSettingsView: View {
                 Button("USB DACへのアクセスを許可") { player.requestUsbDirectPermission() }
                     .foregroundColor(Theme.accent)
             }
-            infoRow("ACTIVE ROUTE", player.activeRouteText.uppercased())
+            infoRow("現在の出力", player.activeRouteText)
             if player.current != nil && player.routeLine.contains("USB DIRECT") {
                 Button("この曲を標準出力で続ける") { player.resumeOnSystemOutput() }
                     .foregroundColor(Theme.accent)
@@ -360,7 +350,7 @@ struct PlaybackSettingsView: View {
     }
 
     private var playbackCard: some View {
-        ShellCard {
+        ShellCard(spacing: 9, bordered: false) {
             Toggle("プレイリストでは端末内の音源を優先", isOn: $player.preferLocalPlaylistAudio)
                 .tint(Theme.accent)
             Toggle("標準出力でギャップレス再生を優先", isOn: $player.gaplessPreferred)
@@ -395,7 +385,7 @@ struct PlaybackSettingsView: View {
     }
 
     private var lyricsSizeCard: some View {
-        ShellCard {
+        ShellCard(spacing: 9, bordered: false) {
             Text("表示")
                 .font(.headline)
                 .foregroundColor(.white)
@@ -410,7 +400,7 @@ struct PlaybackSettingsView: View {
     }
 
     private var aiRestorationCard: some View {
-        ShellCard {
+        ShellCard(spacing: 9, bordered: false) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("AI DAU · TEMPORAL")
@@ -485,7 +475,7 @@ struct PlaybackSettingsView: View {
     }
 
     private var equalizerCard: some View {
-        ShellCard {
+        ShellCard(spacing: 9, bordered: false) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("5 BAND EQ")
@@ -607,7 +597,7 @@ struct PlaybackSettingsView: View {
     }
 
     private var limitationCard: some View {
-        ShellCard {
+        ShellCard(spacing: 9, bordered: false) {
             Text("この端末での動作")
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 .foregroundColor(Theme.warn)
@@ -622,12 +612,11 @@ struct PlaybackSettingsView: View {
     private func infoRow(_ title: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .tracking(0.5)
+                .font(.system(size: 12, weight: .medium))
                 .foregroundColor(Theme.secondaryText)
             Spacer(minLength: 10)
             Text(value)
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(.white)
                 .multilineTextAlignment(.trailing)
         }

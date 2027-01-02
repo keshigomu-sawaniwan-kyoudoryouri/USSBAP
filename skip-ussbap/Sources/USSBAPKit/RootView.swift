@@ -345,19 +345,21 @@ struct DeckSectionTitle: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 12, weight: .bold, design: .monospaced))
-            .tracking(1.4)
-            .foregroundColor(Theme.accent)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundColor(.white)
+            .accessibilityAddTraits(.isHeader)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 struct ShellCard<Content: View>: View {
     var padding: CGFloat = 14
+    var spacing: CGFloat = 0
+    var bordered = true
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: spacing) {
             content
         }
         .padding(padding)
@@ -368,7 +370,7 @@ struct ShellCard<Content: View>: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Theme.stroke, lineWidth: 1)
+                .stroke(bordered ? Theme.stroke : Color.clear, lineWidth: 1)
         )
     }
 }

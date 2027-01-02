@@ -582,9 +582,9 @@ internal class DeckSectionTitle: View {
     override fun body(): View {
         return ComposeBuilder { composectx: ComposeContext ->
             Text(text)
-                .font(Font.system(size = 12.0, weight = Font.Weight.bold, design = Font.Design.monospaced))
-                .tracking(1.4)
-                .foregroundColor(Theme.accent)
+                .font(Font.system(size = 17.0, weight = Font.Weight.semibold))
+                .foregroundColor(Color.white)
+                .accessibilityAddTraits(AccessibilityTraits.isHeader)
                 .frame(maxWidth = Double.infinity, alignment = Alignment.leading).Compose(composectx)
         }
     }
@@ -602,6 +602,18 @@ internal class ShellCard<Content>: View, MutableStruct where Content: View {
             field = newValue
             didmutate()
         }
+    internal var spacing: Double
+        set(newValue) {
+            willmutate()
+            field = newValue
+            didmutate()
+        }
+    internal var bordered: Boolean
+        set(newValue) {
+            willmutate()
+            field = newValue
+            didmutate()
+        }
     internal var content: Content
         get() = field.sref({ this.content = it })
         set(newValue) {
@@ -613,7 +625,7 @@ internal class ShellCard<Content>: View, MutableStruct where Content: View {
 
     override fun body(): View {
         return ComposeBuilder { composectx: ComposeContext ->
-            VStack(alignment = HorizontalAlignment.leading, spacing = 0.0) { ->
+            VStack(alignment = HorizontalAlignment.leading, spacing = spacing) { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     content.Compose(composectx)
                     ComposeResult.ok
@@ -624,18 +636,22 @@ internal class ShellCard<Content>: View, MutableStruct where Content: View {
             .background(RoundedRectangle(cornerRadius = 14.0, style = RoundedCornerStyle.continuous)
                 .fill(Theme.card))
             .overlay(RoundedRectangle(cornerRadius = 14.0, style = RoundedCornerStyle.continuous)
-                .stroke(Theme.stroke, lineWidth = 1.0)).Compose(composectx)
+                .stroke(if (bordered) Theme.stroke else Color.clear, lineWidth = 1.0)).Compose(composectx)
         }
     }
 
-    constructor(padding: Double = 14.0, content: () -> Content) {
+    constructor(padding: Double = 14.0, spacing: Double = 0.0, bordered: Boolean = true, content: () -> Content) {
         this.padding = padding
+        this.spacing = spacing
+        this.bordered = bordered
         this.content = content()
     }
 
     private constructor(copy: MutableStruct) {
         @Suppress("NAME_SHADOWING", "UNCHECKED_CAST") val copy = copy as ShellCard<Content>
         this.padding = copy.padding
+        this.spacing = copy.spacing
+        this.bordered = copy.bordered
         this.content = copy.content
     }
 

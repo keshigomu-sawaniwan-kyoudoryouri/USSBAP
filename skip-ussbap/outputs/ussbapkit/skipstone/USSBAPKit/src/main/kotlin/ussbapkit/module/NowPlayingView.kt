@@ -143,17 +143,10 @@ internal class NowPlayingView: View {
 
                         Spacer(minLength = 4.0).Compose(composectx)
 
-                        ArtworkView(track = track, size = artSide, corner = 2.0)
+                        ArtworkView(track = track, size = artSide, corner = 12.0)
                             .padding(Edge.Set.horizontal, 16.0).Compose(composectx)
 
                         Spacer(minLength = 10.0).Compose(composectx)
-
-                        Text(track.formatLine)
-                            .font(Font.system(size = 10.0, weight = Font.Weight.medium, design = Font.Design.monospaced))
-                            .tracking(0.2)
-                            .foregroundColor(Theme.secondaryText)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7).Compose(composectx)
 
                         Text(track.title)
                             .font(Font.system(size = 25.0, weight = Font.Weight.bold))
@@ -170,6 +163,15 @@ internal class NowPlayingView: View {
                             .lineLimit(1)
                             .padding(Edge.Set.top, 2.0).Compose(composectx)
 
+                        Text(if (player.outputDetail.isEmpty) track.formatLine else "${track.formatLine} · ${player.outputDetail}")
+                            .font(Font.system(size = 10.0, weight = Font.Weight.medium, design = Font.Design.monospaced))
+                            .tracking(0.2)
+                            .foregroundColor(Theme.secondaryText)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .padding(Edge.Set.top, 5.0)
+                            .padding(Edge.Set.horizontal, 20.0).Compose(composectx)
+
                         Spacer(minLength = 8.0).Compose(composectx)
 
                         seekBar.Compose(composectx)
@@ -184,7 +186,7 @@ internal class NowPlayingView: View {
                                     seekValue = 0.0
                                 }.Compose(composectx)
                                 Spacer().Compose(composectx)
-                                PlayPauseCircle(player = player, diameter = 68.0).Compose(composectx)
+                                PlayPauseCircle(player = player, diameter = 72.0).Compose(composectx)
                                 Spacer().Compose(composectx)
                                 TransportButton(system = "forward.end.fill", size = 22.0) { ->
                                     player.next()
@@ -813,23 +815,10 @@ internal class UpNextPanel: View {
                     .frame(width = 44.0, height = 44.0).Compose(composectx)
                 Button(action = { -> player.jumpToQueueItem(at = index) }) { ->
                     ComposeBuilder { composectx: ComposeContext ->
-                        HStack(spacing = 12.0) { ->
+                        HStack(spacing = Theme.trackRowSpacing) { ->
                             ComposeBuilder { composectx: ComposeContext ->
-                                ArtworkView(track = track, size = 40.0, corner = 3.0).Compose(composectx)
-                                VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
-                                    ComposeBuilder { composectx: ComposeContext ->
-                                        Text(track.title)
-                                            .font(Font.system(size = 14.0, weight = if (isCurrent) Font.Weight.semibold else Font.Weight.regular))
-                                            .foregroundColor(if (isCurrent) Theme.accent else Color.white)
-                                            .lineLimit(1).Compose(composectx)
-                                        Text(track.artist)
-                                            .font(Font.system(size = 11.0))
-                                            .foregroundColor(Theme.secondaryText)
-                                            .lineLimit(1).Compose(composectx)
-                                        ComposeResult.ok
-                                    }
-                                }.Compose(composectx)
-                                Spacer(minLength = 4.0).Compose(composectx)
+                                ArtworkView(track = track, size = Theme.trackArtworkSize, corner = Theme.trackArtworkCorner).Compose(composectx)
+                                TrackRowLabels(title = track.title, detail = track.artist, current = isCurrent).Compose(composectx)
                                 ComposeResult.ok
                             }
                         }
@@ -860,13 +849,28 @@ internal class UpNextPanel: View {
                     })
                     .accessibilityLabel(LocalizedStringKey(stringLiteral = "キューの操作")).Compose(composectx)
                 } else if (isCurrent) {
-                    Image(systemName = "speaker.wave.2.fill").foregroundColor(Theme.accent).Compose(composectx)
+                    Image(systemName = "speaker.wave.2.fill")
+                        .foregroundColor(Theme.accent)
+                        .frame(width = 44.0, height = 44.0).Compose(composectx)
+                } else {
+                    Color.clear.frame(width = 44.0, height = 44.0).Compose(composectx)
                 }
                 ComposeResult.ok
             }
         }
         .padding(Edge.Set.horizontal, 16.0)
         .frame(height = 60.0)
+        .background(if (isCurrent) Theme.accent.opacity(0.10) else Color.clear)
+        .overlay(alignment = Alignment.leading) { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                if (isCurrent) {
+                    Rectangle().fill(Theme.accent)
+                        .frame(width = 3.0, height = 30.0)
+                        .allowsHitTesting(false).Compose(composectx)
+                }
+                ComposeResult.ok
+            }
+        }
     }
 
     private fun queueDestination(index: Int, distance: Double): Int {
@@ -1071,8 +1075,8 @@ internal class UpNextPanel: View {
         }, label = { ->
             ComposeBuilder { composectx: ComposeContext ->
                 Text(line.text)
-                    .font(Font.system(size = if (isCurrent) base + 2.0 else base, weight = if (isCurrent) Font.Weight.semibold else Font.Weight.regular))
-                    .foregroundColor(if (isCurrent) Color.white else Theme.secondaryText.opacity(0.75))
+                    .font(Font.system(size = base, weight = if (isCurrent) Font.Weight.semibold else Font.Weight.regular))
+                    .foregroundColor(if (isCurrent) Color.white else Theme.secondaryText)
                     .frame(maxWidth = Double.infinity, alignment = Alignment.leading).Compose(composectx)
                 ComposeResult.ok
             }

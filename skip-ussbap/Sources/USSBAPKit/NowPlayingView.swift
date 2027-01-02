@@ -67,17 +67,10 @@ struct NowPlayingView: View {
 
                 Spacer(minLength: 4)
 
-                ArtworkView(track: track, size: artSide, corner: 2)
+                ArtworkView(track: track, size: artSide, corner: 12)
                     .padding(.horizontal, 16)
 
                 Spacer(minLength: 10)
-
-                Text(track.formatLine)
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .tracking(0.2)
-                    .foregroundColor(Theme.secondaryText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
 
                 Text(track.title)
                     .font(.system(size: 25, weight: .bold))
@@ -94,6 +87,15 @@ struct NowPlayingView: View {
                     .lineLimit(1)
                     .padding(.top, 2)
 
+                Text(player.outputDetail.isEmpty ? track.formatLine : "\(track.formatLine) · \(player.outputDetail)")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .tracking(0.2)
+                    .foregroundColor(Theme.secondaryText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(.top, 5)
+                    .padding(.horizontal, 20)
+
                 Spacer(minLength: 8)
 
                 seekBar
@@ -107,7 +109,7 @@ struct NowPlayingView: View {
                         seekValue = 0
                     }
                     Spacer()
-                    PlayPauseCircle(player: player, diameter: 68)
+                    PlayPauseCircle(player: player, diameter: 72)
                     Spacer()
                     TransportButton(system: "forward.end.fill", size: 22) {
                         player.next()
@@ -590,19 +592,9 @@ struct UpNextPanel: View {
                 })
                 #endif
             Button(action: { player.jumpToQueueItem(at: index) }) {
-                HStack(spacing: 12) {
-                    ArtworkView(track: track, size: 40, corner: 3)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(track.title)
-                            .font(.system(size: 14, weight: isCurrent ? .semibold : .regular))
-                            .foregroundColor(isCurrent ? Theme.accent : .white)
-                            .lineLimit(1)
-                        Text(track.artist)
-                            .font(.system(size: 11))
-                            .foregroundColor(Theme.secondaryText)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
+                HStack(spacing: Theme.trackRowSpacing) {
+                    ArtworkView(track: track, size: Theme.trackArtworkSize, corner: Theme.trackArtworkCorner)
+                    TrackRowLabels(title: track.title, detail: track.artist, current: isCurrent)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -625,11 +617,23 @@ struct UpNextPanel: View {
                 }
                 .accessibilityLabel("キューの操作")
             } else if isCurrent {
-                Image(systemName: "speaker.wave.2.fill").foregroundColor(Theme.accent)
+                Image(systemName: "speaker.wave.2.fill")
+                    .foregroundColor(Theme.accent)
+                    .frame(width: 44, height: 44)
+            } else {
+                Color.clear.frame(width: 44, height: 44)
             }
         }
         .padding(.horizontal, 16)
         .frame(height: 60)
+        .background(isCurrent ? Theme.accent.opacity(0.10) : Color.clear)
+        .overlay(alignment: .leading) {
+            if isCurrent {
+                Rectangle().fill(Theme.accent)
+                    .frame(width: 3, height: 30)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     private func queueDestination(_ index: Int, distance: Double) -> Int {
@@ -794,8 +798,8 @@ struct UpNextPanel: View {
             player.seek(to: line.time)
         } label: {
             Text(line.text)
-                .font(.system(size: isCurrent ? base + 2.0 : base, weight: isCurrent ? .semibold : .regular))
-                .foregroundColor(isCurrent ? .white : Theme.secondaryText.opacity(0.75))
+                .font(.system(size: base, weight: isCurrent ? .semibold : .regular))
+                .foregroundColor(isCurrent ? .white : Theme.secondaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(.plain)

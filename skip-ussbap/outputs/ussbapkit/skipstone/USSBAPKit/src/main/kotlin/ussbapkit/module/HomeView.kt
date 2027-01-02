@@ -39,7 +39,7 @@ internal class HomeView: View, MutableStruct {
         return ComposeBuilder { composectx: ComposeContext ->
             ScrollView(showsIndicators = false) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    LazyVStack(alignment = HorizontalAlignment.leading, spacing = 16.0) { ->
+                    LazyVStack(alignment = HorizontalAlignment.leading, spacing = 22.0) { ->
                         ComposeBuilder { composectx: ComposeContext ->
                             if (player.current != null) {
                                 NowPlayingCard(player = player).Compose(composectx)
@@ -69,34 +69,40 @@ internal class HomeView: View, MutableStruct {
                             }
 
                             if (!player.recentTracks.isEmpty) {
-                                DeckSectionTitle(text = "最近再生した曲").Compose(composectx)
-                                ScrollView(Axis.Set.horizontal, showsIndicators = false) { ->
+                                VStack(alignment = HorizontalAlignment.leading, spacing = 10.0) { ->
                                     ComposeBuilder { composectx: ComposeContext ->
-                                        LazyHStack(alignment = VerticalAlignment.top, spacing = 12.0) { ->
+                                        DeckSectionTitle(text = "最近再生した曲").Compose(composectx)
+                                        ScrollView(Axis.Set.horizontal, showsIndicators = false) { ->
                                             ComposeBuilder { composectx: ComposeContext ->
-                                                ForEach(Array(player.recentTracks.prefix(12))) { track ->
+                                                LazyHStack(alignment = VerticalAlignment.top, spacing = 12.0) { ->
                                                     ComposeBuilder { composectx: ComposeContext ->
-                                                        Button(action = { -> player.select(track) }) { ->
+                                                        ForEach(Array(player.recentTracks.prefix(12))) { track ->
                                                             ComposeBuilder { composectx: ComposeContext ->
-                                                                VStack(alignment = HorizontalAlignment.leading, spacing = 6.0) { ->
+                                                                Button(action = { -> player.select(track) }) { ->
                                                                     ComposeBuilder { composectx: ComposeContext ->
-                                                                        ArtworkView(track = track, size = 104.0, corner = 8.0).Compose(composectx)
-                                                                        Text(track.title)
-                                                                            .font(Font.system(size = 12.0, weight = Font.Weight.semibold))
-                                                                            .foregroundColor(Color.white)
-                                                                            .lineLimit(2).Compose(composectx)
-                                                                        Text(track.artist)
-                                                                            .font(Font.system(size = 10.0))
-                                                                            .foregroundColor(Theme.secondaryText)
-                                                                            .lineLimit(1).Compose(composectx)
+                                                                        VStack(alignment = HorizontalAlignment.leading, spacing = 6.0) { ->
+                                                                            ComposeBuilder { composectx: ComposeContext ->
+                                                                                ArtworkView(track = track, size = 104.0, corner = 8.0).Compose(composectx)
+                                                                                Text(track.title)
+                                                                                    .font(Font.system(size = 12.0, weight = Font.Weight.semibold))
+                                                                                    .foregroundColor(Color.white)
+                                                                                    .lineLimit(2)
+                                                                                    .frame(height = 34.0, alignment = Alignment.topLeading).Compose(composectx)
+                                                                                Text(track.artist)
+                                                                                    .font(Font.system(size = 12.0))
+                                                                                    .foregroundColor(Theme.secondaryText)
+                                                                                    .lineLimit(1).Compose(composectx)
+                                                                                ComposeResult.ok
+                                                                            }
+                                                                        }
+                                                                        .frame(width = 104.0, alignment = Alignment.leading).Compose(composectx)
                                                                         ComposeResult.ok
                                                                     }
                                                                 }
-                                                                .frame(width = 104.0, alignment = Alignment.leading).Compose(composectx)
+                                                                .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
                                                                 ComposeResult.ok
                                                             }
-                                                        }
-                                                        .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+                                                        }.Compose(composectx)
                                                         ComposeResult.ok
                                                     }
                                                 }.Compose(composectx)

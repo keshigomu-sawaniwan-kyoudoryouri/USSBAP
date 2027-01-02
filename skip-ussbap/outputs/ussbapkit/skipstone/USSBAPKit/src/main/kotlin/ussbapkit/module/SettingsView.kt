@@ -385,26 +385,26 @@ internal class PlaybackSettingsView: View {
         return ComposeBuilder { composectx: ComposeContext ->
             ScrollView(showsIndicators = false) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    VStack(alignment = HorizontalAlignment.leading, spacing = 14.0) { ->
+                    VStack(alignment = HorizontalAlignment.leading, spacing = 18.0) { ->
                         ComposeBuilder { composectx: ComposeContext ->
                             header.Compose(composectx)
 
-                            DeckSectionTitle(text = "OUTPUT").Compose(composectx)
+                            DeckSectionTitle(text = "出力").Compose(composectx)
                             outputCard.Compose(composectx)
 
-                            DeckSectionTitle(text = "PLAYBACK").Compose(composectx)
+                            DeckSectionTitle(text = "再生").Compose(composectx)
                             playbackCard.Compose(composectx)
 
                             DeckSectionTitle(text = "歌詞").Compose(composectx)
                             lyricsSizeCard.Compose(composectx)
 
-                            DeckSectionTitle(text = "AI RESTORATION").Compose(composectx)
+                            DeckSectionTitle(text = "AI DAU").Compose(composectx)
                             aiRestorationCard.Compose(composectx)
 
-                            DeckSectionTitle(text = "EQUALIZER").Compose(composectx)
+                            DeckSectionTitle(text = "イコライザー").Compose(composectx)
                             equalizerCard.Compose(composectx)
 
-                            DeckSectionTitle(text = "ANDROID 版の経路").Compose(composectx)
+                            DeckSectionTitle(text = "Androidの再生経路").Compose(composectx)
                             limitationCard.Compose(composectx)
 
                             Text(LocalizedStringKey(stringLiteral = "EQ オン中は SIGNAL DECK が PROCESSED になり、ビットパーフェクト表示は行いません。"))
@@ -468,27 +468,17 @@ internal class PlaybackSettingsView: View {
 
     private val outputCard: View
         get() {
-            return ShellCard { ->
+            return ShellCard(spacing = 9.0, bordered = false) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    Text(LocalizedStringKey(stringLiteral = "OUTPUT ROUTE"))
-                        .font(Font.system(size = 10.0, weight = Font.Weight.medium, design = Font.Design.monospaced))
-                        .tracking(0.8)
-                        .foregroundColor(Theme.secondaryText).Compose(composectx)
-
-                    Text(if (player.usbBitPerfectEnabled) "USB DIRECT 優先" else "SYSTEM AUDIO ROUTE")
+                    Text(if (player.usbBitPerfectEnabled) "USB DIRECT 優先" else "Androidの標準出力")
                         .font(Font.system(size = 18.0, weight = Font.Weight.bold, design = Font.Design.monospaced))
                         .foregroundColor(Color.white)
                         .padding(Edge.Set.top, 2.0).Compose(composectx)
 
-                    Text(LocalizedStringKey(stringLiteral = "アプリがUSB DACを占有し、対応するステレオのFLAC・WAV・ALACを直接出力します。許可後に曲を選び直してください。"))
+                    Text(LocalizedStringKey(stringLiteral = "対応するステレオのFLAC・WAV・ALACを直接出力します。許可後に曲を選び直してください。"))
                         .font(Font.system(size = 11.0))
                         .foregroundColor(Theme.secondaryText)
                         .padding(Edge.Set.top, 2.0).Compose(composectx)
-
-                    Rectangle()
-                        .fill(Theme.hairline)
-                        .frame(height = 1.0)
-                        .padding(Edge.Set.vertical, 10.0).Compose(composectx)
 
                     Toggle(LocalizedStringKey(stringLiteral = "USB DACを直接制御（排他）"), isOn = Binding({ _player.wrappedValue.usbBitPerfectEnabled }, { it -> _player.wrappedValue.usbBitPerfectEnabled = it }))
                         .tint(Theme.accent).Compose(composectx)
@@ -523,7 +513,7 @@ internal class PlaybackSettingsView: View {
                         Button(LocalizedStringKey(stringLiteral = "USB DACへのアクセスを許可")) { -> player.requestUsbDirectPermission() }
                             .foregroundColor(Theme.accent).Compose(composectx)
                     }
-                    infoRow("ACTIVE ROUTE", player.activeRouteText.uppercased()).Compose(composectx)
+                    infoRow("現在の出力", player.activeRouteText).Compose(composectx)
                     if (player.current != null && player.routeLine.contains("USB DIRECT")) {
                         Button(LocalizedStringKey(stringLiteral = "この曲を標準出力で続ける")) { -> player.resumeOnSystemOutput() }
                             .foregroundColor(Theme.accent).Compose(composectx)
@@ -544,7 +534,7 @@ internal class PlaybackSettingsView: View {
 
     private val playbackCard: View
         get() {
-            return ShellCard { ->
+            return ShellCard(spacing = 9.0, bordered = false) { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     Toggle(LocalizedStringKey(stringLiteral = "プレイリストでは端末内の音源を優先"), isOn = Binding({ _player.wrappedValue.preferLocalPlaylistAudio }, { it -> _player.wrappedValue.preferLocalPlaylistAudio = it }))
                         .tint(Theme.accent).Compose(composectx)
@@ -589,7 +579,7 @@ internal class PlaybackSettingsView: View {
 
     private val lyricsSizeCard: View
         get() {
-            return ShellCard { ->
+            return ShellCard(spacing = 9.0, bordered = false) { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     Text(LocalizedStringKey(stringLiteral = "表示"))
                         .font(Font.headline)
@@ -614,7 +604,7 @@ internal class PlaybackSettingsView: View {
 
     private val aiRestorationCard: View
         get() {
-            return ShellCard { ->
+            return ShellCard(spacing = 9.0, bordered = false) { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     HStack(alignment = VerticalAlignment.top, spacing = 10.0) { ->
                         ComposeBuilder { composectx: ComposeContext ->
@@ -711,7 +701,7 @@ internal class PlaybackSettingsView: View {
 
     private val equalizerCard: View
         get() {
-            return ShellCard { ->
+            return ShellCard(spacing = 9.0, bordered = false) { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     HStack(alignment = VerticalAlignment.top, spacing = 10.0) { ->
                         ComposeBuilder { composectx: ComposeContext ->
@@ -860,7 +850,7 @@ internal class PlaybackSettingsView: View {
 
     private val limitationCard: View
         get() {
-            return ShellCard { ->
+            return ShellCard(spacing = 9.0, bordered = false) { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     Text(LocalizedStringKey(stringLiteral = "この端末での動作"))
                         .font(Font.system(size = 12.0, weight = Font.Weight.semibold, design = Font.Design.monospaced))
@@ -879,12 +869,11 @@ internal class PlaybackSettingsView: View {
         return HStack(alignment = VerticalAlignment.firstTextBaseline) { ->
             ComposeBuilder { composectx: ComposeContext ->
                 Text(title)
-                    .font(Font.system(size = 10.0, weight = Font.Weight.medium, design = Font.Design.monospaced))
-                    .tracking(0.5)
+                    .font(Font.system(size = 12.0, weight = Font.Weight.medium))
                     .foregroundColor(Theme.secondaryText).Compose(composectx)
                 Spacer(minLength = 10.0).Compose(composectx)
                 Text(value)
-                    .font(Font.system(size = 11.0, weight = Font.Weight.medium, design = Font.Design.monospaced))
+                    .font(Font.system(size = 12.0, weight = Font.Weight.semibold))
                     .foregroundColor(Color.white)
                     .multilineTextAlignment(TextAlignment.trailing).Compose(composectx)
                 ComposeResult.ok

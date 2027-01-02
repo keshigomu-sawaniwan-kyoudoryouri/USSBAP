@@ -97,8 +97,8 @@ struct SearchView: View {
                 youtubeToolbar
                 if showYouTubeSearch {
                     VStack(spacing: 8) {
-                        ytModePicker
                         searchField
+                        ytModePicker
                         if ytMode == .normal {
                             Picker("検索結果の種類", selection: $catalogFilter) {
                                 ForEach(CatalogFilter.allCases) { filter in
@@ -235,7 +235,7 @@ struct SearchView: View {
                       : (ytMode == .presenting ? "アーティスト名（Presentingを検索）" : "YouTube で検索"),
                       text: mode == .local ? $localQuery : $youtubeQuery)
                 .focused($searchFocused)
-                .font(.system(size: 15))
+                .font(.system(size: 16))
                 .foregroundColor(.white)
                 .tint(Theme.accent)
                 .textInputAutocapitalization(TextInputAutocapitalization.never)
@@ -259,7 +259,7 @@ struct SearchView: View {
         }
         .padding(.leading, 14)
         .padding(.trailing, 6)
-        .frame(height: 50)
+        .frame(height: 54)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Theme.card)
@@ -482,7 +482,7 @@ struct SearchView: View {
                         Rectangle().fill(Theme.cardElevated)
                     })
                     .frame(width: 74, height: 74)
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.trackArtworkCorner, style: .continuous))
                 } else {
                     Rectangle().fill(Theme.cardElevated)
                         .frame(width: 74, height: 74)
@@ -561,27 +561,22 @@ struct SearchView: View {
     }
 
     private func youtubeCard(_ video: YouTubeVideo) -> some View {
-        ShellCard(padding: 12) {
-            HStack(alignment: .top, spacing: 11) {
+        ShellCard(padding: 12, bordered: false) {
+            HStack(alignment: .center, spacing: Theme.trackRowSpacing) {
                 youtubeThumbnail(video)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(video.title)
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(.white)
-                        .lineLimit(2)
-
-                    Text("\(video.channel) · \(video.durationText)")
-                        .font(.system(size: 11))
-                        .foregroundColor(Theme.secondaryText)
-                        .lineLimit(1)
-
-                    Text("YOUTUBE")
-                        .font(.system(size: 9, design: .monospaced))
-                        .foregroundColor(Theme.tertiaryText)
+                TrackRowLabels(title: video.title, detail: "\(video.channel) · \(video.durationText)", titleLines: 2)
+                if player.downloadProgress[video.id] == nil {
+                    Button(action: {
+                        queueVideo = video
+                        showVideoActions = true
+                    }) {
+                        Image(systemName: "ellipsis")
+                            .foregroundColor(Theme.secondaryText)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("曲の操作")
                 }
-
-                Spacer(minLength: 0)
             }
 
             if let progress = player.downloadProgress[video.id] {
@@ -601,21 +596,9 @@ struct SearchView: View {
                         .padding(.top, 8)
                 }
 
-                HStack(spacing: 7) {
-                    compactButton("再生", prominent: true) {
-                        player.streamYouTube(video)
-                    }
-                    Button(action: {
-                        queueVideo = video
-                        showVideoActions = true
-                    }) {
-                        Image(systemName: "ellipsis")
-                            .frame(width: 44, height: 44)
-                            .foregroundColor(Theme.accent)
-                    }
-                    .accessibilityLabel("曲の操作")
-                }
-                .padding(.top, 11)
+                compactButton("再生", prominent: true) { player.streamYouTube(video) }
+                    .frame(maxWidth: 96, alignment: .leading)
+                    .padding(.top, 8)
             }
         }
     }
@@ -632,36 +615,23 @@ struct SearchView: View {
                 Rectangle().fill(Theme.cardElevated)
             }
         }
-        .frame(width: 108, height: 60)
+        .frame(width: Theme.trackArtworkSize, height: Theme.trackArtworkSize)
         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 
     // MARK: Local result card
 
     private func resultCard(_ track: Track, results: [Track]) -> some View {
-        ShellCard(padding: 12) {
-            HStack(alignment: .top, spacing: 11) {
-                ArtworkView(track: track, size: 74, corner: 2)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(track.title)
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(.white)
-                        .lineLimit(2)
-
-                    Text("\(track.artist) · \(track.durationText)")
-                        .font(.system(size: 11))
-                        .foregroundColor(Theme.secondaryText)
-                        .lineLimit(1)
-
+        ShellCard(padding: 12, bordered: false) {
+            HStack(alignment: .center, spacing: Theme.trackRowSpacing) {
+                ArtworkView(track: track, size: Theme.trackArtworkSize, corner: Theme.trackArtworkCorner)
+                VStack(alignment: .leading, spacing: 3) {
+                    TrackRowLabels(title: track.title, detail: "\(track.artist) · \(track.durationText)", titleLines: 2)
                     Text(track.formatLine)
-                        .font(.system(size: 9, design: .monospaced))
+                        .font(.system(size: 11))
                         .foregroundColor(Theme.tertiaryText)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.7)
                 }
-
-                Spacer(minLength: 0)
             }
 
             HStack(spacing: 7) {
@@ -692,12 +662,12 @@ struct SearchView: View {
         // inside a ZStack do.
         Button(action: action) {
             ZStack {
-                Capsule().fill(Theme.accent.opacity(prominent ? 1.0 : 0.72))
+                Capsule().fill(prominent ? Theme.accent : Theme.cardElevated)
                 Text(title)
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color.black.opacity(0.9))
+                    .foregroundColor(prominent ? Color.black.opacity(0.9) : Theme.secondaryText)
             }
-            .frame(height: 30)
+            .frame(height: 34)
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.plain)

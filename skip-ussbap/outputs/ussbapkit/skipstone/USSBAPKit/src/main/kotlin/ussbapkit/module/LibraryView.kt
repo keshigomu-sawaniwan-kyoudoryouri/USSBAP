@@ -807,11 +807,12 @@ internal class LibraryDetailView: View {
                 VStack(alignment = HorizontalAlignment.leading, spacing = 6.0) { ->
                     ComposeBuilder { composectx: ComposeContext ->
                         if (track != null) {
-                            ArtworkView(track = track, size = 112.0, corner = 8.0)
+                            ArtworkView(track = track, corner = 8.0)
                                 .frame(maxWidth = Double.infinity).Compose(composectx)
                         }
                         Text(title)
-                            .font(Font.system(size = 13.0, weight = Font.Weight.semibold)).foregroundColor(Color.white).lineLimit(2).Compose(composectx)
+                            .font(Font.system(size = 14.0, weight = Font.Weight.semibold)).foregroundColor(Color.white).lineLimit(2)
+                            .frame(height = 36.0, alignment = Alignment.topLeading).Compose(composectx)
                         Text(detail)
                             .font(Font.system(size = 11.0)).foregroundColor(Theme.secondaryText).lineLimit(1).Compose(composectx)
                         ComposeResult.ok
@@ -970,25 +971,13 @@ internal class TrackRow: View, MutableStruct {
         return ComposeBuilder { composectx: ComposeContext ->
             Button(action = { -> player.select(track, context = context) }, label = { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    HStack(spacing = 10.0) { ->
+                    HStack(spacing = Theme.trackRowSpacing) { ->
                         ComposeBuilder { composectx: ComposeContext ->
-                            ArtworkView(track = track, size = 40.0, corner = 2.0).Compose(composectx)
-
-                            VStack(alignment = HorizontalAlignment.leading, spacing = 1.0) { ->
-                                ComposeBuilder { composectx: ComposeContext ->
-                                    Text(track.title)
-                                        .font(Font.system(size = 13.0, weight = Font.Weight.medium))
-                                        .foregroundColor(if (isCurrent) Theme.accent else Color.white)
-                                        .lineLimit(1).Compose(composectx)
-                                    Text(if (track.isStreaming) "YouTube · ストリーミング" else "${track.artist} · ${if (track.isDownloaded) "ダウンロード済み" else "端末内"} · ${track.sampleRateText}")
-                                        .font(Font.system(size = 10.0))
-                                        .foregroundColor(Theme.secondaryText)
-                                        .lineLimit(1).Compose(composectx)
-                                    ComposeResult.ok
-                                }
-                            }.Compose(composectx)
-
-                            Spacer().Compose(composectx)
+                            ArtworkView(track = track, size = Theme.trackArtworkSize, corner = Theme.trackArtworkCorner).Compose(composectx)
+                            val source = if (track.isStreaming) "YouTube" else (if (track.isDownloaded) "ダウンロード済み" else "端末内")
+                            val detail = if (track.artist.isEmpty) source else "${track.artist} · ${source}"
+                            val metadata = if (track.isStreaming) detail else "${detail} · ${track.sampleRateText}"
+                            TrackRowLabels(title = track.title, detail = metadata, current = isCurrent).Compose(composectx)
 
                             Text(track.durationText)
                                 .font(Font.system(size = 10.0, design = Font.Design.monospaced))
@@ -997,7 +986,7 @@ internal class TrackRow: View, MutableStruct {
                             Image(systemName = if (isCurrent && player.isPlaying) "speaker.wave.2.fill" else "play.fill")
                                 .font(Font.system(size = 10.0, weight = Font.Weight.semibold))
                                 .foregroundColor(if (isCurrent) Theme.accent else Theme.tertiaryText)
-                                .frame(width = 22.0).Compose(composectx)
+                                .frame(width = 28.0).Compose(composectx)
                             ComposeResult.ok
                         }
                     }.Compose(composectx)
@@ -1005,7 +994,7 @@ internal class TrackRow: View, MutableStruct {
                 }
             })
             .buttonStyle(PlainButtonStyle.plain)
-            .padding(Edge.Set.vertical, 3.0)
+            .frame(minHeight = 58.0)
             .contextMenu { ->
                 ComposeBuilder { composectx: ComposeContext ->
                     Button(action = { -> player.select(track, context = context) }, label = { ->
