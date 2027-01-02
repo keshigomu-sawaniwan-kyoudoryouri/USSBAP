@@ -96,23 +96,9 @@ struct SearchView: View {
             if mode == .youtube {
                 youtubeToolbar
                 if showYouTubeSearch {
-                    VStack(spacing: 8) {
-                        searchField
-                        ytModePicker
-                        if ytMode == .normal {
-                            Picker("検索結果の種類", selection: $catalogFilter) {
-                                ForEach(CatalogFilter.allCases) { filter in
-                                    Text(filter.title).tag(filter)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .onChange(of: catalogFilter) { _ in
-                                if !trimmed.isEmpty { runSearch() }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 8)
+                    searchField
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 8)
                 }
             }
 
@@ -227,9 +213,13 @@ struct SearchView: View {
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 17, weight: .medium))
-                .foregroundColor(Theme.accent)
+            if mode == .youtube {
+                youtubeFilters
+            } else {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundColor(Theme.accent)
+            }
 
             TextField(mode == .local ? "曲名・アーティスト名"
                       : (ytMode == .presenting ? "アーティスト名（Presentingを検索）" : "YouTube で検索"),
@@ -314,13 +304,44 @@ struct SearchView: View {
 
     // MARK: YouTube search mode
 
-    private var ytModePicker: some View {
-        Picker("YouTubeの検索方法", selection: $ytMode) {
-            ForEach(YouTubeSearchMode.allCases) { item in
-                Text(item.rawValue).tag(item)
+    private var youtubeFilters: some View {
+        Menu {
+            Section("検索方法") {
+                ForEach(YouTubeSearchMode.allCases) { item in
+                    Button {
+                        ytMode = item
+                        if !trimmed.isEmpty { runSearch() }
+                    } label: {
+                        if ytMode == item { Label(item.rawValue, systemImage: "checkmark") }
+                        else { Text(item.rawValue) }
+                    }
+                }
             }
+            if ytMode == .normal {
+                Section("結果の種類") {
+                    ForEach(CatalogFilter.allCases) { item in
+                        Button {
+                            catalogFilter = item
+                            if !trimmed.isEmpty { runSearch() }
+                        } label: {
+                            if catalogFilter == item { Label(item.title, systemImage: "checkmark") }
+                            else { Text(item.title) }
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(ytMode == .normal ? catalogFilter.title : ytMode.rawValue)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundColor(Theme.accent)
+            .frame(minHeight: 44)
+            .padding(.trailing, 4)
         }
-        .pickerStyle(.segmented)
+        .accessibilityLabel("検索の絞り込み")
     }
 
     // MARK: Local results

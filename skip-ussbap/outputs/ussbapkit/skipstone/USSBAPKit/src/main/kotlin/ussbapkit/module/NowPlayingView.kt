@@ -457,24 +457,38 @@ internal class NowPlayingView: View {
 
     // MARK: Bottom
 
-    /// Pull-up handle for the "次のコンテンツ" panel. Tapping opens it too,
-    /// because a hidden gesture alone is hard to discover.
     private val bottomBar: View
         get() {
-            return VStack(spacing = 4.0) { ->
+            return HStack(spacing = 0.0) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    Image(systemName = "chevron.up")
-                        .font(Font.system(size = 11.0, weight = Font.Weight.bold)).Compose(composectx)
-                    Text(LocalizedStringKey(stringLiteral = "次のコンテンツ"))
-                        .font(Font.system(size = 11.0, weight = Font.Weight.medium)).Compose(composectx)
+                    bottomDestination("キュー", icon = "list.bullet", tab = UpNextTab.queue).Compose(composectx)
+                    Rectangle().fill(Theme.hairline).frame(width = 1.0, height = 24.0).Compose(composectx)
+                    bottomDestination("歌詞", icon = "bubble", tab = UpNextTab.lyrics).Compose(composectx)
                     ComposeResult.ok
                 }
             }
-            .foregroundColor(Theme.secondaryText)
-            .frame(maxWidth = Double.infinity)
-            .frame(height = 46.0)
-            .onTapGesture { _ -> openUpNext(UpNextTab.queue) }
+            .background(RoundedRectangle(cornerRadius = 10.0).fill(Theme.card))
+            .padding(Edge.Set.horizontal, 20.0)
         }
+
+    private fun bottomDestination(title: String, icon: String, tab: UpNextTab): View {
+        return Button(action = { -> openUpNext(tab) }, label = { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                HStack(spacing = 8.0) { ->
+                    ComposeBuilder { composectx: ComposeContext ->
+                        Image(systemName = icon).foregroundColor(Theme.accent).Compose(composectx)
+                        Text(title).foregroundColor(Color.white).Compose(composectx)
+                        ComposeResult.ok
+                    }
+                }
+                .font(Font.system(size = 13.0, weight = Font.Weight.semibold))
+                .frame(maxWidth = Double.infinity)
+                .frame(height = 46.0).Compose(composectx)
+                ComposeResult.ok
+            }
+        })
+        .buttonStyle(PlainButtonStyle.plain)
+    }
 
     private fun openYouTube(): Unit = player.openInYouTube()
 
@@ -1076,7 +1090,7 @@ internal class UpNextPanel: View {
             ComposeBuilder { composectx: ComposeContext ->
                 Text(line.text)
                     .font(Font.system(size = base, weight = if (isCurrent) Font.Weight.semibold else Font.Weight.regular))
-                    .foregroundColor(if (isCurrent) Color.white else Theme.secondaryText)
+                    .foregroundColor(if (isCurrent) Color.white else Color.white.opacity(0.44))
                     .frame(maxWidth = Double.infinity, alignment = Alignment.leading).Compose(composectx)
                 ComposeResult.ok
             }

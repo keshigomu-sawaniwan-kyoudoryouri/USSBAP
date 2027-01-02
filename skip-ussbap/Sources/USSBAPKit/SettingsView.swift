@@ -6,6 +6,7 @@ struct SettingsView: View {
     @ObservedObject var player: PlayerModel
     @Environment(\.dismiss) private var dismiss
 
+    @State private var artworkQuality = UserDefaults.standard.string(forKey: "artworkQuality") ?? "high"
     @State private var showPlaybackSettings = false
     @State private var showLicenses = false
     @State private var showDisclosure = false
@@ -29,6 +30,22 @@ struct SettingsView: View {
                 NeonRowButton(title: "アップデートを確認", detail: "GitHub Releases") {
                     player.checkAppUpdate()
                 }
+
+                MiniSectionLabel(text: "表示")
+                Picker("ジャケット画質", selection: $artworkQuality) {
+                    Text("軽量").tag("low")
+                    Text("標準").tag("standard")
+                    Text("高画質").tag("high")
+                }
+                .pickerStyle(.segmented)
+                .accessibilityLabel("ジャケット画質")
+                .onChange(of: artworkQuality) { value in
+                    UserDefaults.standard.set(value, forKey: "artworkQuality")
+                }
+
+                MiniSectionLabel(text: "開発を応援")
+                projectLink("コーヒーで開発を応援", url: "https://ko-fi.com/ussbapsupport", icon: "heart")
+                projectLink("XでUSSBAPを紹介する", url: "https://twitter.com/intent/tweet?text=USSBAP%E3%81%A7%E9%9F%B3%E6%A5%BD%E3%82%92%E8%81%B4%E3%81%84%E3%81%A6%E3%81%84%E3%81%BE%E3%81%99%E3%80%82%E7%AB%AF%E6%9C%AB%E5%86%85%E3%81%AE%E6%9B%B2%E3%81%A8YouTube%20Music%E3%82%92%E3%81%B2%E3%81%A8%E3%81%A4%E3%81%AE%E3%82%AD%E3%83%A5%E3%83%BC%E3%81%A7%E5%86%8D%E7%94%9F%E3%81%A7%E3%81%8D%E3%82%8BAndroid%E3%83%97%E3%83%AC%E3%83%BC%E3%83%A4%E3%83%BC%E3%81%A7%E3%81%99%E3%80%82&url=https%3A%2F%2Fgithub.com%2Fkeshigomu-sawaniwan-kyoudoryouri%2FUSSBAP%2Freleases%2Flatest", icon: "square.and.arrow.up")
 
                 MiniSectionLabel(text: "バックアップ")
                 NeonRowButton(title: "バックアップを保存", detail: "設定とプレイリスト") {
@@ -198,9 +215,28 @@ struct SettingsView: View {
         .padding(.top, 4)
     }
 
+    private func projectLink(_ title: String, url: String, icon: String) -> some View {
+        Link(destination: URL(string: url)!) {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .foregroundColor(Theme.accent)
+                    .frame(width: 24)
+                Text(title)
+                    .foregroundColor(.white)
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .foregroundColor(Theme.secondaryText)
+            }
+            .font(.system(size: 14, weight: .medium))
+            .padding(.horizontal, 14)
+            .frame(minHeight: 48)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+        }
+    }
+
     private var appInfo: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("USSBAP v1.8.2")
+            Text("USSBAP v1.8.15")
                 .font(.system(size: 18, weight: .bold))
                 .foregroundColor(.white)
             Text("USB Streaming BitPerfect Audio Player")
@@ -212,8 +248,8 @@ struct SettingsView: View {
                 .padding(.top, 2)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Build: 22")
-                Text("Minimum: Android 14 (API 34)")
+                Text("Build: 35")
+                Text("Minimum: Android 10 (API 29)")
                 Text("Audio Engine: ExoPlayer (Media3) / FFmpeg")
                 Text("License: GPL-3.0")
             }

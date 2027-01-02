@@ -4,6 +4,7 @@ struct HomeView: View {
     @ObservedObject var player: PlayerModel
     var openLibrary: () -> Void
     var openStream: () -> Void
+    @State private var outputExpanded = false
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -57,18 +58,27 @@ struct HomeView: View {
                     }
                 }
 
-                DisclosureGroup {
-                    SignalDeckCard(player: player).padding(.top, 8)
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("オーディオ出力")
-                            .font(.system(size: 14, weight: .semibold)).foregroundColor(.white)
-                        Text("\(player.outputDetail) · \(player.activeRouteText)")
-                            .font(.system(size: 11)).foregroundColor(Theme.secondaryText)
-                            .lineLimit(2)
+                VStack(alignment: .leading, spacing: 8) {
+                    Button { outputExpanded.toggle() } label: {
+                        HStack {
+                            Text("オーディオ出力")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(.white)
+                            Spacer()
+                            if !outputExpanded {
+                                Text(player.outputDetail)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(Theme.secondaryText)
+                                    .lineLimit(1)
+                            }
+                            Image(systemName: outputExpanded ? "chevron.up" : "chevron.down")
+                                .foregroundColor(Theme.accent)
+                        }
+                        .frame(minHeight: 44)
                     }
+                    .buttonStyle(.plain)
+                    if outputExpanded { SignalDeckCard(player: player) }
                 }
-                .tint(Theme.accent)
             }
             .padding(.horizontal, 14)
             .padding(.top, 6)

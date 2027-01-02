@@ -536,7 +536,7 @@ internal class PlaylistDetailView: View {
                                         ComposeBuilder { composectx: ComposeContext ->
                                             HStack(spacing = 5.0) { ->
                                                 ComposeBuilder { composectx: ComposeContext ->
-                                                    Image(systemName = "arrow.clockwise")
+                                                    Image(systemName = "arrow.clockwise.circle")
                                                         .font(Font.system(size = 12.0, weight = Font.Weight.semibold)).Compose(composectx)
                                                     Text(LocalizedStringKey(stringLiteral = "YouTubeから更新"))
                                                         .font(Font.system(size = 12.0, weight = Font.Weight.bold)).Compose(composectx)

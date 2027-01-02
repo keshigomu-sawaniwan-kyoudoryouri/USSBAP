@@ -34,6 +34,12 @@ internal class HomeView: View, MutableStruct {
             field = newValue
             didmutate()
         }
+    private var outputExpanded: Boolean
+        get() = _outputExpanded.wrappedValue
+        set(newValue) {
+            _outputExpanded.wrappedValue = newValue
+        }
+    private var _outputExpanded: skip.ui.State<Boolean>
 
     override fun body(): View {
         return ComposeBuilder { composectx: ComposeContext ->
@@ -114,33 +120,38 @@ internal class HomeView: View, MutableStruct {
                                 }.Compose(composectx)
                             }
 
-                            DisclosureGroup(content = { ->
+                            VStack(alignment = HorizontalAlignment.leading, spacing = 8.0) { ->
                                 ComposeBuilder { composectx: ComposeContext ->
-                                    SignalDeckCard(player = player).padding(Edge.Set.top, 8.0).Compose(composectx)
-                                    ComposeResult.ok
-                                }
-                            }, label = { ->
-                                ComposeBuilder { composectx: ComposeContext ->
-                                    VStack(alignment = HorizontalAlignment.leading, spacing = 4.0) { ->
+                                    Button(action = { -> outputExpanded = !outputExpanded }, label = { ->
                                         ComposeBuilder { composectx: ComposeContext ->
-                                            Text(LocalizedStringKey(stringLiteral = "オーディオ出力"))
-                                                .font(Font.system(size = 14.0, weight = Font.Weight.semibold)).foregroundColor(Color.white).Compose(composectx)
-                                            Text({
-                                                val str = LocalizedStringKey.StringInterpolation(literalCapacity = 0, interpolationCount = 0)
-                                                str.appendInterpolation(player.outputDetail)
-                                                str.appendLiteral(" · ")
-                                                str.appendInterpolation(player.activeRouteText)
-                                                LocalizedStringKey(stringInterpolation = str)
-                                            }())
-                                                .font(Font.system(size = 11.0)).foregroundColor(Theme.secondaryText)
-                                                .lineLimit(2).Compose(composectx)
+                                            HStack { ->
+                                                ComposeBuilder { composectx: ComposeContext ->
+                                                    Text(LocalizedStringKey(stringLiteral = "オーディオ出力"))
+                                                        .font(Font.system(size = 14.0, weight = Font.Weight.semibold))
+                                                        .foregroundColor(Color.white).Compose(composectx)
+                                                    Spacer().Compose(composectx)
+                                                    if (!outputExpanded) {
+                                                        Text(player.outputDetail)
+                                                            .font(Font.system(size = 11.0))
+                                                            .foregroundColor(Theme.secondaryText)
+                                                            .lineLimit(1).Compose(composectx)
+                                                    }
+                                                    Image(systemName = if (outputExpanded) "chevron.up" else "chevron.down")
+                                                        .foregroundColor(Theme.accent).Compose(composectx)
+                                                    ComposeResult.ok
+                                                }
+                                            }
+                                            .frame(minHeight = 44.0).Compose(composectx)
                                             ComposeResult.ok
                                         }
-                                    }.Compose(composectx)
+                                    })
+                                    .buttonStyle(PlainButtonStyle.plain).Compose(composectx)
+                                    if (outputExpanded) {
+                                        SignalDeckCard(player = player).Compose(composectx)
+                                    }
                                     ComposeResult.ok
                                 }
-                            })
-                            .tint(Theme.accent).Compose(composectx)
+                            }.Compose(composectx)
                             ComposeResult.ok
                         }
                     }
@@ -152,6 +163,15 @@ internal class HomeView: View, MutableStruct {
             }
             .onAppear { -> player.reloadRecent() }.Compose(composectx)
         }
+    }
+
+    @Composable
+    @Suppress("UNCHECKED_CAST")
+    override fun Evaluate(context: ComposeContext, options: Int): kotlin.collections.List<Renderable> {
+        val rememberedoutputExpanded by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_outputExpanded) }
+        _outputExpanded = rememberedoutputExpanded
+
+        return super.Evaluate(context, options)
     }
 
     private fun shortcut(title: String, icon: String, action: () -> Unit): View {
@@ -175,15 +195,19 @@ internal class HomeView: View, MutableStruct {
         .buttonStyle(PlainButtonStyle.plain)
     }
 
-    constructor(player: PlayerModel, openLibrary: () -> Unit, openStream: () -> Unit) {
+    private constructor(player: PlayerModel, openLibrary: () -> Unit, openStream: () -> Unit, outputExpanded: Boolean = false, privatep: Nothing? = null) {
         this._player = skip.ui.Bindable(player)
         this.openLibrary = openLibrary
         this.openStream = openStream
+        this._outputExpanded = skip.ui.State(outputExpanded)
+    }
+
+    constructor(player: PlayerModel, openLibrary: () -> Unit, openStream: () -> Unit): this(player = player, openLibrary = openLibrary, openStream = openStream, privatep = null) {
     }
 
     override var supdate: ((Any) -> Unit)? = null
     override var smutatingcount = 0
-    override fun scopy(): MutableStruct = HomeView(player, openLibrary, openStream)
+    override fun scopy(): MutableStruct = HomeView(player, openLibrary, openStream, outputExpanded)
 }
 
 // MARK: - Signal deck

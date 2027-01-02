@@ -162,6 +162,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        appUpdates.resumePendingDownload()
         bridge.onUsbStateChanged()
         bridge.attach(this) {
             playbackConnected = true
@@ -214,11 +215,16 @@ class MainActivity : ComponentActivity() {
  * Artwork cache adapter: resolves artwork URIs (album art or YT thumbnails)
  * to a downscaled bitmap and hands it to the UI as a [skip.ui.UIImage].
  */
+internal fun artworkQuality(): String =
+    skip.foundation.UserDefaults.standard.string(forKey = "artworkQuality") ?: "high"
+
 class USSBAPArtworkCache(private val context: android.content.Context) : ArtworkCache() {
 
-    private val lru = android.util.LruCache<String, android.graphics.Bitmap>(128)
-    private val encoded = android.util.LruCache<String, skip.foundation.Data>(256)
-    private val diskDir by lazy { java.io.File(context.filesDir, "artwork-cache").apply { mkdirs() } }
+    private val lru = object : android.util.LruCache<String, android.graphics.Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.allocationByteCount
+    }
+    private val encoded = android.util.LruCache<String, skip.foundation.Data>(48)
+    private val diskDir by lazy { java.io.File(context.filesDir, "artwork-cache-v2").apply { mkdirs() } }
     private val prefetchExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "ArtworkPrefetch").apply { isDaemon = true }
     }
@@ -226,8 +232,13 @@ class USSBAPArtworkCache(private val context: android.content.Context) : Artwork
     // Fixed decode sizes so repeated calls hit the LRU instead of decoding a
     // fresh bitmap per row size.
     private fun bucket(maxPixel: Double): Int {
-        val wanted = maxPixel.toInt()
-        return listOf(96, 160, 256, 384, 512).firstOrNull { it >= wanted } ?: 512
+        val limit = when (artworkQuality()) {
+            "low" -> 384
+            "standard" -> 768
+            else -> 1280
+        }
+        val wanted = (maxPixel * context.resources.displayMetrics.density).toInt().coerceIn(1, limit)
+        return listOf(96, 160, 256, 384, 512, 768, 1024, 1280).firstOrNull { it >= wanted } ?: limit
     }
 
     override fun image(for_: Track, maxPixel: Double): skip.ui.UIImage? {
@@ -277,21 +288,7 @@ class USSBAPArtworkCache(private val context: android.content.Context) : Artwork
         // nearly free.
         val disk = diskFile(uri)
         if (disk.exists()) {
-            // Decode with inSampleSize down to the requested size: rows need
-            // ~96px, and decoding the stored 512px bitmap costs 10-25 ms each
-            // (visible as scroll jank in the library lists).
-            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            android.graphics.BitmapFactory.decodeFile(disk.absolutePath, bounds)
-            val largest = maxOf(bounds.outWidth, bounds.outHeight)
-            var sample = 1
-            if (largest > 0) {
-                while (largest / (sample * 2) >= maxPixel) sample *= 2
-            }
-            val options = android.graphics.BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
-            }
-            android.graphics.BitmapFactory.decodeFile(disk.absolutePath, options)
+            decodeBytes(disk.readBytes(), maxPixel)
         } else {
             val retriever = android.media.MediaMetadataRetriever()
             val bytes = try {
@@ -303,7 +300,7 @@ class USSBAPArtworkCache(private val context: android.content.Context) : Artwork
                 try { retriever.release() } catch (_: Throwable) {}
             }
             if (bytes != null) {
-                decodeBytes(bytes, maxPixel)?.also { storeDisk(disk, it) }
+                decodeBytes(bytes, maxPixel)?.also { storeDisk(disk, bytes) }
             } else {
                 // Cover file beside the track (folder.jpg / cover.jpg / ...). The
                 // library URIs are documents-provider paths such as
@@ -323,7 +320,7 @@ class USSBAPArtworkCache(private val context: android.content.Context) : Artwork
                         null
                     } ?: continue
                     decodeBytes(coverBytes, maxPixel)?.let { bitmap ->
-                        storeDisk(disk, bitmap)
+                        storeDisk(disk, coverBytes)
                         return bitmap
                     }
                 }
@@ -334,13 +331,16 @@ class USSBAPArtworkCache(private val context: android.content.Context) : Artwork
         null
     }
 
-    private fun storeDisk(disk: java.io.File, bitmap: android.graphics.Bitmap) {
+    private fun storeDisk(disk: java.io.File, original: ByteArray) {
+        if (original.size > 8 * 1024 * 1024 || disk.isFile) return
+        val temp = runCatching { java.io.File.createTempFile("cover-", ".tmp", disk.parentFile) }.getOrNull() ?: return
         try {
-            val out = java.io.ByteArrayOutputStream()
-            if (bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)) {
-                disk.writeBytes(out.toByteArray())
-            }
-        } catch (_: Throwable) {}
+            temp.writeBytes(original)
+            temp.renameTo(disk)
+        } catch (_: java.io.IOException) {
+        } finally {
+            temp.delete()
+        }
     }
 
     private fun decode(uri: Uri, maxPixel: Int): android.graphics.Bitmap? = try {
@@ -365,13 +365,20 @@ class USSBAPArtworkCache(private val context: android.content.Context) : Artwork
             while (largest / (sample * 2) >= maxPixel) sample *= 2
         }
         val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
-        return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        val side = maxOf(bitmap.width, bitmap.height)
+        if (side <= maxPixel) return bitmap
+        val ratio = maxPixel.toDouble() / side
+        return android.graphics.Bitmap.createScaledBitmap(
+            bitmap, (bitmap.width * ratio).toInt().coerceAtLeast(1),
+            (bitmap.height * ratio).toInt().coerceAtLeast(1), true,
+        ).also { if (it !== bitmap) bitmap.recycle() }
     }
 
     private fun toImage(bitmap: android.graphics.Bitmap, cacheKey: String): skip.ui.UIImage? {
         encoded.get(cacheKey)?.let { return skip.ui.UIImage(it) }
         val out = java.io.ByteArrayOutputStream()
-        if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)) return null
+        if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 96, out)) return null
         val data = skip.foundation.Data(out.toByteArray())
         encoded.put(cacheKey, data)
         return try {

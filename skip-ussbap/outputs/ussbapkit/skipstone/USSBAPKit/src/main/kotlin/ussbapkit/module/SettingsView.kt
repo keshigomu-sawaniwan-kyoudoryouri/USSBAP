@@ -25,6 +25,12 @@ internal class SettingsView: View {
     internal var _player: skip.ui.Bindable<PlayerModel>
     private lateinit var dismiss: DismissAction
 
+    private var artworkQuality: String
+        get() = _artworkQuality.wrappedValue
+        set(newValue) {
+            _artworkQuality.wrappedValue = newValue
+        }
+    private var _artworkQuality: skip.ui.State<String>
     private var showPlaybackSettings: Boolean
         get() = _showPlaybackSettings.wrappedValue
         set(newValue) {
@@ -77,6 +83,23 @@ internal class SettingsView: View {
 
                             MiniSectionLabel(text = "アプリ").Compose(composectx)
                             NeonRowButton(title = "アップデートを確認", detail = "GitHub Releases") { -> player.checkAppUpdate() }.Compose(composectx)
+
+                            MiniSectionLabel(text = "表示").Compose(composectx)
+                            Picker(LocalizedStringKey(stringLiteral = "ジャケット画質"), selection = Binding({ _artworkQuality.wrappedValue }, { it -> _artworkQuality.wrappedValue = it })) { ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Text(LocalizedStringKey(stringLiteral = "軽量")).tag("low").Compose(composectx)
+                                    Text(LocalizedStringKey(stringLiteral = "標準")).tag("standard").Compose(composectx)
+                                    Text(LocalizedStringKey(stringLiteral = "高画質")).tag("high").Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }
+                            .pickerStyle(PickerStyle.segmented)
+                            .accessibilityLabel(LocalizedStringKey(stringLiteral = "ジャケット画質"))
+                            .onChange(of = artworkQuality) { value -> UserDefaults.standard.set(value, forKey = "artworkQuality") }.Compose(composectx)
+
+                            MiniSectionLabel(text = "開発を応援").Compose(composectx)
+                            projectLink("コーヒーで開発を応援", url = "https://ko-fi.com/ussbapsupport", icon = "heart").Compose(composectx)
+                            projectLink("XでUSSBAPを紹介する", url = "https://twitter.com/intent/tweet?text=USSBAP%E3%81%A7%E9%9F%B3%E6%A5%BD%E3%82%92%E8%81%B4%E3%81%84%E3%81%A6%E3%81%84%E3%81%BE%E3%81%99%E3%80%82%E7%AB%AF%E6%9C%AB%E5%86%85%E3%81%AE%E6%9B%B2%E3%81%A8YouTube%20Music%E3%82%92%E3%81%B2%E3%81%A8%E3%81%A4%E3%81%AE%E3%82%AD%E3%83%A5%E3%83%BC%E3%81%A7%E5%86%8D%E7%94%9F%E3%81%A7%E3%81%8D%E3%82%8BAndroid%E3%83%97%E3%83%AC%E3%83%BC%E3%83%A4%E3%83%BC%E3%81%A7%E3%81%99%E3%80%82&url=https%3A%2F%2Fgithub.com%2Fkeshigomu-sawaniwan-kyoudoryouri%2FUSSBAP%2Freleases%2Flatest", icon = "square.and.arrow.up").Compose(composectx)
 
                             MiniSectionLabel(text = "バックアップ").Compose(composectx)
                             NeonRowButton(title = "バックアップを保存", detail = "設定とプレイリスト") { -> player.exportBackup() }.Compose(composectx)
@@ -238,6 +261,9 @@ internal class SettingsView: View {
     @Composable
     @Suppress("UNCHECKED_CAST")
     override fun Evaluate(context: ComposeContext, options: Int): kotlin.collections.List<Renderable> {
+        val rememberedartworkQuality by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<String>, Any>) { mutableStateOf(_artworkQuality) }
+        _artworkQuality = rememberedartworkQuality
+
         val rememberedshowPlaybackSettings by rememberSaveable(stateSaver = context.stateSaver as Saver<skip.ui.State<Boolean>, Any>) { mutableStateOf(_showPlaybackSettings) }
         _showPlaybackSettings = rememberedshowPlaybackSettings
 
@@ -317,11 +343,36 @@ internal class SettingsView: View {
             .padding(Edge.Set.top, 4.0)
         }
 
+    private fun projectLink(title: String, url: String, icon: String): View {
+        return Link(destination = URL(string = url)) { ->
+            ComposeBuilder { composectx: ComposeContext ->
+                HStack(spacing = 10.0) { ->
+                    ComposeBuilder { composectx: ComposeContext ->
+                        Image(systemName = icon)
+                            .foregroundColor(Theme.accent)
+                            .frame(width = 24.0).Compose(composectx)
+                        Text(title)
+                            .foregroundColor(Color.white).Compose(composectx)
+                        Spacer().Compose(composectx)
+                        Image(systemName = "arrow.up.right")
+                            .foregroundColor(Theme.secondaryText).Compose(composectx)
+                        ComposeResult.ok
+                    }
+                }
+                .font(Font.system(size = 14.0, weight = Font.Weight.medium))
+                .padding(Edge.Set.horizontal, 14.0)
+                .frame(minHeight = 48.0)
+                .background(RoundedRectangle(cornerRadius = 10.0).fill(Theme.card)).Compose(composectx)
+                ComposeResult.ok
+            }
+        }
+    }
+
     private val appInfo: View
         get() {
             return VStack(alignment = HorizontalAlignment.leading, spacing = 3.0) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    Text(LocalizedStringKey(stringLiteral = "USSBAP v1.8.2"))
+                    Text(LocalizedStringKey(stringLiteral = "USSBAP v1.8.15"))
                         .font(Font.system(size = 18.0, weight = Font.Weight.bold))
                         .foregroundColor(Color.white).Compose(composectx)
                     Text(LocalizedStringKey(stringLiteral = "USB Streaming BitPerfect Audio Player"))
@@ -334,8 +385,8 @@ internal class SettingsView: View {
 
                     VStack(alignment = HorizontalAlignment.leading, spacing = 2.0) { ->
                         ComposeBuilder { composectx: ComposeContext ->
-                            Text(LocalizedStringKey(stringLiteral = "Build: 22")).Compose(composectx)
-                            Text(LocalizedStringKey(stringLiteral = "Minimum: Android 14 (API 34)")).Compose(composectx)
+                            Text(LocalizedStringKey(stringLiteral = "Build: 35")).Compose(composectx)
+                            Text(LocalizedStringKey(stringLiteral = "Minimum: Android 10 (API 29)")).Compose(composectx)
                             Text(LocalizedStringKey(stringLiteral = "Audio Engine: ExoPlayer (Media3) / FFmpeg")).Compose(composectx)
                             Text(LocalizedStringKey(stringLiteral = "License: GPL-3.0")).Compose(composectx)
                             ComposeResult.ok
@@ -350,8 +401,9 @@ internal class SettingsView: View {
             .padding(Edge.Set.bottom, 4.0)
         }
 
-    private constructor(player: PlayerModel, showPlaybackSettings: Boolean = false, showLicenses: Boolean = false, showDisclosure: Boolean = false, showStreamQuality: Boolean = false, showDownloadManager: Boolean = false, confirmBackupImport: Boolean = false, privatep: Nothing? = null) {
+    private constructor(player: PlayerModel, artworkQuality: String = UserDefaults.standard.string(forKey = "artworkQuality") ?: "high", showPlaybackSettings: Boolean = false, showLicenses: Boolean = false, showDisclosure: Boolean = false, showStreamQuality: Boolean = false, showDownloadManager: Boolean = false, confirmBackupImport: Boolean = false, privatep: Nothing? = null) {
         this._player = skip.ui.Bindable(player)
+        this._artworkQuality = skip.ui.State(artworkQuality)
         this._showPlaybackSettings = skip.ui.State(showPlaybackSettings)
         this._showLicenses = skip.ui.State(showLicenses)
         this._showDisclosure = skip.ui.State(showDisclosure)

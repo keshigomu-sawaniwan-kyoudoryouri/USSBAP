@@ -1,22 +1,25 @@
 package com.jin.bitperfect
 
 import android.app.AlertDialog
+import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import android.view.View
+import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.content.FileProvider
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -34,6 +37,8 @@ internal class AppUpdateController(
     private val openInstallSettings: (Intent) -> Unit,
 ) {
     private data class Release(val tag: String, val url: String, val bytes: Long, val sha256: String?)
+    private data class PendingDownload(val id: Long, val release: Release)
+
     private data class Version(val major: Int, val minor: Int, val patch: Int) : Comparable<Version> {
         override fun compareTo(other: Version): Int =
             compareValuesBy(this, other, { it.major }, { it.minor }, { it.patch })
@@ -44,7 +49,16 @@ internal class AppUpdateController(
     private var activeDialog: AlertDialog? = null
     private var waitingForPermission: Release? = null
 
+    private val downloads by lazy { activity.getSystemService(DownloadManager::class.java) }
+
+    fun resumePendingDownload(): Boolean {
+        val pending = readPendingDownload() ?: return false
+        if (operation?.isActive != true) observeDownload(pending)
+        return true
+    }
+
     fun check(manual: Boolean) {
+        if (resumePendingDownload()) return
         if (!manual && preferences.getBoolean(SUPPRESS_STARTUP, false)) return
         if (operation?.isActive == true || activeDialog?.isShowing == true || waitingForPermission != null) return
         if (activity.packageName != RELEASE_PACKAGE) {
@@ -167,32 +181,107 @@ internal class AppUpdateController(
         }
     }
 
+    private fun readPendingDownload(): PendingDownload? {
+        val id = preferences.getLong("download_id", -1)
+        if (id < 0) return null
+        val tag = preferences.getString("download_tag", null) ?: return null
+        val latest = version(tag) ?: return null
+        val installed = version(BuildConfig.VERSION_NAME) ?: return null
+        val size = preferences.getLong("download_bytes", 0)
+        if (latest <= installed || size !in 1..MAX_APK) {
+            clearDownload(id)
+            return null
+        }
+        return PendingDownload(id, Release(tag, "$GITHUB/releases/download/$tag/app-release.apk", size,
+            preferences.getString("download_sha", null)))
+    }
+
+    private fun clearDownload(id: Long) {
+        if (preferences.getLong("download_id", -1) != id) return
+        preferences.edit().remove("download_id").remove("download_tag").remove("download_bytes")
+            .remove("download_sha").remove("download_support_dismissed").apply()
+        runCatching { downloads.remove(id) }
+    }
+
     private fun download(release: Release) {
+        if (resumePendingDownload()) return
+        try {
+            val request = DownloadManager.Request(Uri.parse(release.url))
+                .setTitle("USSBAP ${release.tag}")
+                .setDescription("アップデートAPKをダウンロード中")
+                .addRequestHeader("User-Agent", "USSBAP-Android")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+                .setDestinationInExternalFilesDir(activity, null,
+                    "ussbap-update-${release.tag}-${java.util.UUID.randomUUID()}.apk")
+            val id = downloads.enqueue(request)
+            if (!preferences.edit().putLong("download_id", id).putString("download_tag", release.tag)
+                    .putLong("download_bytes", release.bytes).putString("download_sha", release.sha256)
+                    .putBoolean("download_support_dismissed", false).commit()) {
+                downloads.remove(id)
+                throw IOException("Could not save the download ID")
+            }
+            observeDownload(PendingDownload(id, release))
+        } catch (failure: Exception) {
+            AppLogger.w("APP_UPDATE", "Could not enqueue update", failure)
+            showMessage("ダウンロードを開始できませんでした", "設定から再試行できます。", link = true)
+        }
+    }
+
+    private fun observeDownload(pending: PendingDownload) {
         dismissDialog()
         val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
-        val label = TextView(activity).apply { text = "APKをダウンロード中… 0%" }
-        show(AlertDialog.Builder(activity).setTitle("${release.tag} にアップデート")
-            .setView(dialogContent().apply { addView(label); addView(bar) })
+        val label = TextView(activity).apply { text = "APKをダウンロード中…" }
+        val support = supportPrompt()
+        var supportDismissed = preferences.getBoolean("download_support_dismissed", false)
+        support.visibility = View.GONE
+        support.findViewWithTag<Button>("dismiss-support").setOnClickListener {
+            preferences.edit().putBoolean("download_support_dismissed", true).apply()
+            supportDismissed = true
+            support.visibility = View.GONE
+        }
+        show(AlertDialog.Builder(activity).setTitle("${pending.release.tag} にアップデート")
+            .setView(dialogContent().apply { addView(label); addView(bar); addView(support) })
             .setCancelable(false)
-            .setNegativeButton("キャンセル") { _, _ -> operation?.cancel() })
+            .setNegativeButton("ダウンロードを中止") { _, _ ->
+                operation?.cancel()
+                clearDownload(pending.id)
+            })
         operation = activity.lifecycleScope.launch {
             try {
-                val apk = withContext(Dispatchers.IO) {
-                    downloadAndVerify(release) { progress ->
-                        activity.runOnUiThread {
-                            bar.progress = progress
-                            label.text = if (progress == 100) "APKと署名を確認中…" else "APKをダウンロード中… $progress%"
-                        }
+                while (true) {
+                    val (status, bytes) = withContext(Dispatchers.IO) {
+                        downloads.query(DownloadManager.Query().setFilterById(pending.id))?.use { cursor ->
+                            if (!cursor.moveToFirst()) throw IOException("Download not found")
+                            val state = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                            val written = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                            state to written
+                        } ?: throw IOException("Download query failed")
                     }
+                    if (status == DownloadManager.STATUS_FAILED || bytes > pending.release.bytes) {
+                        throw IOException("Download failed or exceeded the release size")
+                    }
+                    if (status == DownloadManager.STATUS_SUCCESSFUL) break
+                    val percent = (bytes * 100 / pending.release.bytes).toInt().coerceIn(0, 99)
+                    bar.progress = percent
+                    label.text = if (status == DownloadManager.STATUS_PAUSED)
+                        "接続待ち… $percent%" else "APKをダウンロード中… $percent%"
+                    support.visibility = if (supportDismissed) View.GONE else View.VISIBLE
+                    delay(750)
                 }
+                support.visibility = View.GONE
+                bar.progress = 100
+                label.text = "APKと署名を確認中…"
+                val apk = withContext(Dispatchers.IO) { stageAndVerify(pending) }
                 activity.lifecycle.withResumed {
                     dismissDialog()
                     install(apk)
+                    clearDownload(pending.id)
                 }
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
                 AppLogger.w("APP_UPDATE", "Update download or install failed", failure)
+                clearDownload(pending.id)
                 activity.lifecycle.withResumed {
                     dismissDialog()
                     showMessage("アップデートできませんでした", "APKを取得または検証できませんでした。設定から再試行できます。", link = true)
@@ -201,45 +290,56 @@ internal class AppUpdateController(
         }
     }
 
-    private suspend fun downloadAndVerify(release: Release, progress: (Int) -> Unit): File {
+    private fun supportPrompt() = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        val gap = (12 * resources.displayMetrics.density).toInt()
+        setPadding(0, gap, 0, 0)
+        addView(LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(TextView(activity).apply {
+                text = "USSBAPの開発を応援していただけませんか？"
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(Button(activity).apply {
+                text = "×"
+                contentDescription = "支援の案内を閉じる"
+                tag = "dismiss-support"
+                minWidth = 0
+                minimumWidth = 0
+            }, LinearLayout.LayoutParams((48 * resources.displayMetrics.density).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT))
+        })
+        addView(Button(activity).apply {
+            text = "Ko-fiで開発を応援"
+            setOnClickListener {
+                runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SUPPORT_URL))) }
+            }
+        })
+    }
+
+    private suspend fun stageAndVerify(pending: PendingDownload): File {
         val dir = File(activity.cacheDir, "app-updates")
         check(dir.isDirectory || dir.mkdirs()) { "Cannot create update directory" }
-        val apk = File(dir, "USSBAP-${release.tag}.apk")
-        if (apk.isFile) {
-            if (runCatching { verifyPackage(apk, release) }.isSuccess) {
-                progress(100)
-                return apk
-            }
-            apk.delete()
-        }
-        dir.listFiles()?.filter { it.name != apk.name }?.forEach { it.delete() }
+        val apk = File(dir, "USSBAP-${pending.release.tag}.apk")
         val temp = File.createTempFile("update-", ".apk", dir)
         try {
-            val request = Request.Builder().url(release.url).header("User-Agent", "USSBAP-Android").build()
-            http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw IOException("APK HTTP ${response.code}")
-                val body = response.body ?: throw IOException("Empty APK response")
-                body.byteStream().use { input ->
-                    temp.outputStream().buffered().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        var written = 0L
-                        var displayed = 0
-                        while (true) {
-                            kotlin.coroutines.coroutineContext.ensureActive()
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            written += count
-                            if (written > release.bytes) throw IOException("APK larger than declared")
-                            output.write(buffer, 0, count)
-                            val percent = (written * 100 / release.bytes).toInt()
-                            if (percent != displayed) { displayed = percent; progress(percent) }
-                        }
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(downloads.openDownloadedFile(pending.id)).use { input ->
+                temp.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var written = 0L
+                    while (true) {
+                        kotlin.coroutines.coroutineContext.ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        written += count
+                        if (written > pending.release.bytes) throw IOException("APK larger than declared")
+                        output.write(buffer, 0, count)
                     }
                 }
             }
-            verifyPackage(temp, release)
+            verifyPackage(temp, pending.release)
             kotlin.coroutines.coroutineContext.ensureActive()
             if (!temp.renameTo(apk)) throw IOException("Cannot save update APK")
+            dir.listFiles()?.filter { it != apk && it != temp }?.forEach { it.delete() }
             return apk
         } finally {
             temp.delete()
@@ -325,6 +425,7 @@ internal class AppUpdateController(
     private companion object {
         const val RELEASE_PACKAGE = "com.jin.bitperfect"
         const val REPOSITORY = "keshigomu-sawaniwan-kyoudoryouri/USSBAP"
+        const val SUPPORT_URL = "https://ko-fi.com/ussbapsupport"
         const val GITHUB = "https://github.com/$REPOSITORY"
         const val SUPPRESS_STARTUP = "suppress_startup_prompt"
         const val MAX_METADATA = 1024 * 1024

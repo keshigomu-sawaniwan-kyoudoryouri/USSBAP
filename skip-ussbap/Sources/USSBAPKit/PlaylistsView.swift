@@ -281,7 +281,7 @@ struct PlaylistDetailView: View {
                             player.refreshPlaylist(playlist)
                         } label: {
                             HStack(spacing: 5) {
-                                Image(systemName: "arrow.clockwise")
+                                Image(systemName: "arrow.clockwise.circle")
                                     .font(.system(size: 12, weight: .semibold))
                                 Text("YouTubeから更新")
                                     .font(.system(size: 12, weight: .bold))

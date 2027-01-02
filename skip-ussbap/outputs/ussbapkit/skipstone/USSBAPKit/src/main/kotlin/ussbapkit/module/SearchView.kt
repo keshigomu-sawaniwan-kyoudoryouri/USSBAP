@@ -316,34 +316,9 @@ internal class SearchView: View {
                     if (mode == SearchView.SearchMode.youtube) {
                         youtubeToolbar.Compose(composectx)
                         if (showYouTubeSearch) {
-                            VStack(spacing = 8.0) { ->
-                                ComposeBuilder { composectx: ComposeContext ->
-                                    searchField.Compose(composectx)
-                                    ytModePicker.Compose(composectx)
-                                    if (ytMode == SearchView.YouTubeSearchMode.normal) {
-                                        Picker(LocalizedStringKey(stringLiteral = "検索結果の種類"), selection = Binding({ _catalogFilter.wrappedValue }, { it -> _catalogFilter.wrappedValue = it })) { ->
-                                            ComposeBuilder { composectx: ComposeContext ->
-                                                ForEach(CatalogFilter.allCases) { filter ->
-                                                    ComposeBuilder { composectx: ComposeContext ->
-                                                        Text(filter.title).tag(filter).Compose(composectx)
-                                                        ComposeResult.ok
-                                                    }
-                                                }.Compose(composectx)
-                                                ComposeResult.ok
-                                            }
-                                        }
-                                        .pickerStyle(PickerStyle.segmented)
-                                        .onChange(of = catalogFilter) { _ ->
-                                            if (!trimmed.isEmpty) {
-                                                runSearch()
-                                            }
-                                        }.Compose(composectx)
-                                    }
-                                    ComposeResult.ok
-                                }
-                            }
-                            .padding(Edge.Set.horizontal, 14.0)
-                            .padding(Edge.Set.bottom, 8.0).Compose(composectx)
+                            searchField
+                                .padding(Edge.Set.horizontal, 14.0)
+                                .padding(Edge.Set.bottom, 8.0).Compose(composectx)
                         }
                     }
 
@@ -501,9 +476,13 @@ internal class SearchView: View {
         get() {
             return HStack(spacing = 8.0) { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    Image(systemName = "magnifyingglass")
-                        .font(Font.system(size = 17.0, weight = Font.Weight.medium))
-                        .foregroundColor(Theme.accent).Compose(composectx)
+                    if (mode == SearchView.SearchMode.youtube) {
+                        youtubeFilters.Compose(composectx)
+                    } else {
+                        Image(systemName = "magnifyingglass")
+                            .font(Font.system(size = 17.0, weight = Font.Weight.medium))
+                            .foregroundColor(Theme.accent).Compose(composectx)
+                    }
 
                     TextField(if (mode == SearchView.SearchMode.local) "曲名・アーティスト名" else (if (ytMode == SearchView.YouTubeSearchMode.presenting) "アーティスト名（Presentingを検索）" else "YouTube で検索"), text = if (mode == SearchView.SearchMode.local) Binding({ _localQuery.wrappedValue }, { it -> _localQuery.wrappedValue = it }) else Binding({ _youtubeQuery.wrappedValue }, { it -> _youtubeQuery.wrappedValue = it }))
                         .focused(Binding({ _searchFocused.wrappedValue }, { it -> _searchFocused.wrappedValue = it }))
@@ -608,20 +587,82 @@ internal class SearchView: View {
 
     // MARK: YouTube search mode
 
-    private val ytModePicker: View
+    private val youtubeFilters: View
         get() {
-            return Picker(LocalizedStringKey(stringLiteral = "YouTubeの検索方法"), selection = Binding({ _ytMode.wrappedValue }, { it -> _ytMode.wrappedValue = it })) { ->
+            return Menu(content = { ->
                 ComposeBuilder { composectx: ComposeContext ->
-                    ForEach(YouTubeSearchMode.allCases) { item ->
+                    Section(LocalizedStringKey(stringLiteral = "検索方法")) { ->
                         ComposeBuilder { composectx: ComposeContext ->
-                            Text(item.rawValue).tag(item).Compose(composectx)
+                            ForEach(YouTubeSearchMode.allCases) { item ->
+                                ComposeBuilder { composectx: ComposeContext ->
+                                    Button(action = { ->
+                                        ytMode = item
+                                        if (!trimmed.isEmpty) {
+                                            runSearch()
+                                        }
+                                    }, label = { ->
+                                        ComposeBuilder { composectx: ComposeContext ->
+                                            if (ytMode == item) {
+                                                Label(item.rawValue, systemImage = "checkmark").Compose(composectx)
+                                            } else {
+                                                Text(item.rawValue).Compose(composectx)
+                                            }
+                                            ComposeResult.ok
+                                        }
+                                    }).Compose(composectx)
+                                    ComposeResult.ok
+                                }
+                            }.Compose(composectx)
                             ComposeResult.ok
                         }
                     }.Compose(composectx)
+                    if (ytMode == SearchView.YouTubeSearchMode.normal) {
+                        Section(LocalizedStringKey(stringLiteral = "結果の種類")) { ->
+                            ComposeBuilder { composectx: ComposeContext ->
+                                ForEach(CatalogFilter.allCases) { item ->
+                                    ComposeBuilder { composectx: ComposeContext ->
+                                        Button(action = { ->
+                                            catalogFilter = item
+                                            if (!trimmed.isEmpty) {
+                                                runSearch()
+                                            }
+                                        }, label = { ->
+                                            ComposeBuilder { composectx: ComposeContext ->
+                                                if (catalogFilter == item) {
+                                                    Label(item.title, systemImage = "checkmark").Compose(composectx)
+                                                } else {
+                                                    Text(item.title).Compose(composectx)
+                                                }
+                                                ComposeResult.ok
+                                            }
+                                        }).Compose(composectx)
+                                        ComposeResult.ok
+                                    }
+                                }.Compose(composectx)
+                                ComposeResult.ok
+                            }
+                        }.Compose(composectx)
+                    }
                     ComposeResult.ok
                 }
-            }
-            .pickerStyle(PickerStyle.segmented)
+            }, label = { ->
+                ComposeBuilder { composectx: ComposeContext ->
+                    HStack(spacing = 4.0) { ->
+                        ComposeBuilder { composectx: ComposeContext ->
+                            Text(if (ytMode == SearchView.YouTubeSearchMode.normal) catalogFilter.title else ytMode.rawValue)
+                                .lineLimit(1).Compose(composectx)
+                            Image(systemName = "chevron.down").Compose(composectx)
+                            ComposeResult.ok
+                        }
+                    }
+                    .font(Font.system(size = 12.0, weight = Font.Weight.semibold))
+                    .foregroundColor(Theme.accent)
+                    .frame(minHeight = 44.0)
+                    .padding(Edge.Set.trailing, 4.0).Compose(composectx)
+                    ComposeResult.ok
+                }
+            })
+            .accessibilityLabel(LocalizedStringKey(stringLiteral = "検索の絞り込み"))
         }
 
     // MARK: Local results

@@ -327,21 +327,27 @@ struct NowPlayingView: View {
 
     // MARK: Bottom
 
-    /// Pull-up handle for the "次のコンテンツ" panel. Tapping opens it too,
-    /// because a hidden gesture alone is hard to discover.
     private var bottomBar: some View {
-        VStack(spacing: 4) {
-            Image(systemName: "chevron.up")
-                .font(.system(size: 11, weight: .bold))
-            Text("次のコンテンツ")
-                .font(.system(size: 11, weight: .medium))
+        HStack(spacing: 0) {
+            bottomDestination("キュー", icon: "list.bullet", tab: .queue)
+            Rectangle().fill(Theme.hairline).frame(width: 1, height: 24)
+            bottomDestination("歌詞", icon: "bubble", tab: .lyrics)
         }
-        .foregroundColor(Theme.secondaryText)
-        .frame(maxWidth: .infinity)
-        .frame(height: 46)
-        .onTapGesture { _ in
-            openUpNext(.queue)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+        .padding(.horizontal, 20)
+    }
+
+    private func bottomDestination(_ title: String, icon: String, tab: UpNextTab) -> some View {
+        Button { openUpNext(tab) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon).foregroundColor(Theme.accent)
+                Text(title).foregroundColor(.white)
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .frame(maxWidth: .infinity)
+            .frame(height: 46)
         }
+        .buttonStyle(.plain)
     }
 
     private func openYouTube() {
@@ -799,7 +805,7 @@ struct UpNextPanel: View {
         } label: {
             Text(line.text)
                 .font(.system(size: base, weight: isCurrent ? .semibold : .regular))
-                .foregroundColor(isCurrent ? .white : Theme.secondaryText)
+                .foregroundColor(isCurrent ? .white : Color.white.opacity(0.44))
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(.plain)

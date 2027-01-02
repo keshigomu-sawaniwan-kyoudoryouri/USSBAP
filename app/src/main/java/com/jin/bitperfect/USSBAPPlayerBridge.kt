@@ -80,7 +80,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
 
     /** Pre-downloaded stream artwork lives here; the deck loads it synchronously. */
     private val artDir: java.io.File by lazy {
-        java.io.File(context.filesDir, "artwork").apply { mkdirs() }
+        java.io.File(context.filesDir, "artwork-v2").apply { mkdirs() }
     }
 
     /** Cache key for an http thumbnail: the videoId when parseable, else a stable URL hash. */
@@ -89,24 +89,71 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         return vid ?: Integer.toHexString(thumb.toString().hashCode())
     }
 
+    private val artworkExecutor = Executors.newFixedThreadPool(3)
+    private val artworkInFlight = ConcurrentHashMap.newKeySet<String>()
+
+    private fun artworkFile(key: String, quality: String = artworkQuality()) =
+        java.io.File(artDir, "$key-$quality.jpg")
+
     fun cachedArtworkUri(videoId: String): Uri? {
         if (videoId.isBlank()) return null
-        val file = java.io.File(artDir, "$videoId.jpg")
+        val file = artworkFile(videoId)
         return file.takeIf { it.exists() && it.length() > 512L }?.let { Uri.fromFile(it) }
     }
 
     /** Fetch artwork to local storage; http URLs cannot be decoded on the main thread. */
     fun prefetchArtwork(videoId: String, url: String?) {
-        if (videoId.isBlank()) return
-        val target = java.io.File(artDir, "$videoId.jpg")
-        if (target.exists()) return
-        val source = url?.takeIf { it.isNotEmpty() } ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
-        bgExecutor.execute {
+        if (!videoId.matches(Regex("[A-Za-z0-9_-]{1,64}"))) return
+        val quality = artworkQuality()
+        val target = artworkFile(videoId, quality)
+        if (target.isFile || !artworkInFlight.add(target.name)) return
+        val supplied = url?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        val canonical = videoId.length == 11
+        val ytThumbnail = canonical && (supplied == null || Uri.parse(supplied).host?.endsWith(".ytimg.com") == true)
+        val urls = if (ytThumbnail) {
+            val variants = when (quality) {
+                "low" -> listOf("mqdefault", "hqdefault")
+                "standard" -> listOf("hqdefault", "mqdefault")
+                else -> listOf("maxresdefault", "sddefault", "hqdefault")
+            }
+            variants.map { "https://i.ytimg.com/vi/$videoId/$it.jpg" } + listOfNotNull(supplied)
+        } else listOfNotNull(supplied)
+        artworkExecutor.execute {
             try {
-                val bytes = java.net.URL(source).openStream().use { it.readBytes() }
-                if (bytes.size > 512) target.writeBytes(bytes)
-            } catch (t: Throwable) {
-                AppLogger.w("BRIDGE", "artwork prefetch failed for $videoId: ${t.message}")
+                for (source in urls.distinct()) {
+                    val bytes = runCatching {
+                        val connection = java.net.URL(source).openConnection().apply {
+                            connectTimeout = 4_000
+                            readTimeout = 5_000
+                        }
+                        connection.getInputStream().use { input ->
+                            val output = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(8192)
+                            while (output.size() <= 8 * 1024 * 1024) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                output.write(buffer, 0, count)
+                            }
+                            output.toByteArray()
+                        }
+                    }.getOrNull() ?: continue
+                    if (bytes.size !in 513..(8 * 1024 * 1024)) continue
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    val minimum = if (source.endsWith("/maxresdefault.jpg")) 720 else 1
+                    if (bounds.outWidth < minimum || bounds.outHeight < 1) continue
+                    val temp = java.io.File.createTempFile("thumbnail-", ".tmp", artDir)
+                    try {
+                        temp.writeBytes(bytes)
+                        if (temp.renameTo(target)) break
+                    } finally {
+                        temp.delete()
+                    }
+                }
+            } catch (failure: Exception) {
+                AppLogger.w("BRIDGE", "Artwork prefetch failed for $videoId", failure)
+            } finally {
+                artworkInFlight.remove(target.name)
             }
         }
     }
@@ -161,7 +208,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             // placeholder gradient.
             return if (item.format == "YT_STREAM") item.videoIdOrNull()
                 ?.takeIf { it.length == 11 }
-                ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg".toUri() }
+                ?.let { prefetchArtwork(it, null); cachedArtworkUri(it) }
             else null
         }
         if (item == null && forTrack.isDownloaded) {
@@ -197,6 +244,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                 controller = c
                 c.addListener(playerListener)
                 startTicker()
+                refreshQueuedSources()
                 pushOutputInfo()
                 pushUSBPreference()
                 pushPlayerState(force = true)
@@ -453,15 +501,29 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         }
     }
 
-    @Volatile private var localPlaybackItems = emptyList<MusicItem>()
+    @Volatile private var localPlaybackItems = emptyMap<String, List<MusicItem>>()
+    @Volatile private var localDownloadsByVideo = emptyMap<String, SecureDownloadManager.Entry>()
+
+    private fun indexLocalPlayback(local: List<MusicItem>, entries: List<SecureDownloadManager.Entry>) {
+        localPlaybackItems = local.groupBy { matchAudioTitle(it.title) }.filterKeys { it.isNotBlank() }
+        localDownloadsByVideo = entries
+            .sortedWith(compareBy<SecureDownloadManager.Entry> { it.video }.thenBy { it.quality })
+            .filter { java.io.File(context.filesDir, "protected_media/${it.id}.slm").isFile }
+            .groupBy { YtUrlParser.parse(it.sourceUrl).videoId }
+            .mapValues { it.value.first() }
+    }
 
     override fun reloadLibrary() {
         bgExecutor.execute {
             val local = try { db.loadAll() } catch (t: Throwable) { AppLogger.w("BRIDGE", "library load failed", t); emptyList() }
-            localPlaybackItems = local
-            val downloads = SecureDownloadManager.list(context).map { downloadedTrack(it) }
+            val entries = SecureDownloadManager.list(context)
+            indexLocalPlayback(local, entries)
+            val downloads = entries.map { downloadedTrack(it) }
             val tracks = local.map { register(it) } + downloads
-            mainHandler.post { PlayerModel.shared.didLoadLibrary(tracks.let { skip.lib.Array(it) }) }
+            mainHandler.post {
+                PlayerModel.shared.didLoadLibrary(skip.lib.Array(tracks))
+                refreshQueuedSources()
+            }
         }
     }
 
@@ -606,11 +668,15 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     }
 
     fun rescanSavedFolder() {
-        val savedUri = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE).getString("last_folder_uri", null) ?: return
+        val savedUri = context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE).getString("last_folder_uri", null)
+        if (savedUri == null) {
+            reloadLibrary()
+            return
+        }
         val uri = savedUri.toUri()
         if (context.contentResolver.persistedUriPermissions.any { it.uri == uri }) {
             backgroundScan(uri, diffOnly = true)
-        }
+        } else reloadLibrary()
     }
 
     private fun backgroundScan(treeUri: Uri, diffOnly: Boolean = false) {
@@ -649,9 +715,13 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             if (accessLost) {
                 AppLogger.w("BRIDGE", "SAF grant lost; library cache kept")
             }
-            val tracks = db.loadAll().map { register(it) } + SecureDownloadManager.list(context).map { downloadedTrack(it) }
+            val local = db.loadAll()
+            val downloads = SecureDownloadManager.list(context)
+            indexLocalPlayback(local, downloads)
+            val tracks = local.map { register(it) } + downloads.map { downloadedTrack(it) }
             mainHandler.post {
-                PlayerModel.shared.didLoadLibrary(tracks.let { skip.lib.Array(it) })
+                PlayerModel.shared.didLoadLibrary(skip.lib.Array(tracks))
+                refreshQueuedSources()
                 // The "import finished" dialog belongs to a user-initiated
                 // import (or a scan that actually found changes); showing it
                 // on every app launch is noise.
@@ -749,15 +819,6 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         // YouTube streams played without a context keep the fast
         // single-stream path (search results, decks, etc.).
         if (item.format == "YT_STREAM" && requested.size < 2) {
-            val local = if (requested.isEmpty()) item else preferredPlaylistItems(listOf(item)).first()
-            if (local != item) {
-                val c = controller ?: return
-                currentContextSongs = listOf(item)
-                c.setMediaItem(buildMediaItem(local))
-                c.prepare()
-                if (autoplay) c.play()
-                return
-            }
             if (!autoplay) return
             val id = item.videoIdOrNull() ?: return
             startSingleYouTube(YouTubeVideo(id, item.title, item.artist,
@@ -783,7 +844,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                 }
             }
             currentContextSongs = context
-            val mediaItems = preferredPlaylistItems(context).map { if (it.format == "YT_STREAM") buildQueuedStreamMediaItem(it) else buildMediaItem(it) }
+            val mediaItems = context.map(::buildQueueItem)
             val startIndex = context.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
             c.setMediaItems(mediaItems, startIndex, 0)
             c.prepare()
@@ -944,6 +1005,9 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     override fun jumpToQueueItem(index: Int) {
         val c = controller ?: return
         if (index !in 0 until c.mediaItemCount || index == c.currentMediaItemIndex) return
+        val item = c.getMediaItemAt(index)
+        val replacement = applyLocalPreference(item)
+        if (replacement.localConfiguration?.uri != item.localConfiguration?.uri) c.replaceMediaItem(index, replacement)
         c.seekTo(index, 0)
         if (c.playbackState == Player.STATE_IDLE) c.prepare()
         c.play()
@@ -1008,53 +1072,86 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     override fun enqueue(track: Track) {
         val c = controller ?: return
         val item = itemFor(track) ?: return
-        if (item.format == "YT_STREAM") {
-            YtStreamHelper.fetchAndPlay(item.contentUri.toString(), onSuccess = { r ->
-                mainHandler.post { c.addMediaItem(buildStreamMediaItem(r)) }
-            }, onError = { msg ->
-                mainHandler.post { toast(msg) }
-            })
-        } else {
-            c.addMediaItem(buildMediaItem(item))
-        }
+        c.addMediaItem(buildQueueItem(item))
     }
 
     override fun playNext(track: Track) {
         val c = controller ?: return
         val item = itemFor(track) ?: return
-        if (item.format == "YT_STREAM") {
-            YtStreamHelper.fetchAndPlay(item.contentUri.toString(), onSuccess = { r ->
-                mainHandler.post { c.addMediaItem((c.currentMediaItemIndex + 1).coerceAtLeast(0), buildStreamMediaItem(r)) }
-            }, onError = { msg -> mainHandler.post { toast(msg) } })
-        } else {
-            c.addMediaItem((c.currentMediaItemIndex + 1).coerceAtLeast(0), buildMediaItem(item))
-        }
+        c.addMediaItem((c.currentMediaItemIndex + 1).coerceAtLeast(0), buildQueueItem(item))
     }
 
-    private fun preferredPlaylistItems(items: List<MusicItem>): List<MusicItem> {
-        if (items.none { it.format == "YT_STREAM" } || !context
-                .getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
-                .getBoolean("prefer_local_playlist_audio", true)) return items
-        val downloaded = SecureDownloadManager.list(context).filterNot { it.video }
-            .sortedBy { it.quality }
-            .groupBy { YtUrlParser.parse(it.sourceUrl).videoId }
-        val local = localPlaybackItems.groupBy { it.title.trim().lowercase() }
-        return items.map { song ->
-            val id = song.videoIdOrNull() ?: return@map song
-            downloaded[id]?.firstOrNull()?.let(::downloadedMusicItem)
-                ?: local[song.title.trim().lowercase()]?.firstOrNull {
-                    song.artist.isNotBlank() && it.artist.trim().equals(song.artist.trim(), ignoreCase = true) &&
-                        song.duration > 0 && it.duration > 0 && kotlin.math.abs(it.duration - song.duration) <= 3_000L
-                } ?: song
+    private fun buildQueueItem(item: MusicItem): MediaItem =
+        if (item.format == "YT_STREAM") buildQueuedStreamMediaItem(item) else buildMediaItem(item)
+
+    private fun applyLocalPreference(stream: MediaItem): MediaItem {
+        val uri = stream.localConfiguration?.uri ?: return stream
+        val extras = stream.mediaMetadata.extras
+        val videoId = if (uri.scheme == "ytstream") uri.lastPathSegment
+            else extras?.getString("preferred_local_video_id")
+        if (videoId.isNullOrBlank()) return stream
+        val originalMetadata = extras?.getBundle("preferred_local_stream_metadata")
+            ?.let(ExoMetadata::fromBundle) ?: stream.mediaMetadata
+        val original = if (uri.scheme == "ytstream") stream else MediaItem.Builder()
+            .setUri("ytstream:///$videoId").setMediaId("YT_STREAM").setMediaMetadata(originalMetadata).build()
+        if (!context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE)
+                .getBoolean("prefer_local_playlist_audio", true)) return original
+
+        val entry = localDownloadsByVideo[videoId]
+        val local = if (entry != null) buildSecureMediaItem(entry) else {
+            val title = matchAudioTitle(originalMetadata.title?.toString().orEmpty())
+            val artist = matchAudioArtist(originalMetadata.artist?.toString().orEmpty())
+            val duration = originalMetadata.extras?.getLong("duration") ?: 0L
+            val candidates = localPlaybackItems[title].orEmpty().filter { song ->
+                val sameArtist = artist.isNotEmpty() && matchAudioArtist(song.artist) == artist
+                val durationKnown = duration > 0 && song.duration > 0
+                val closeDuration = durationKnown && kotlin.math.abs(song.duration - duration) <= 3_000L
+                (sameArtist && (!durationKnown || closeDuration)) ||
+                    (artist.isEmpty() && closeDuration)
+            }
+            val matched = if (artist.isEmpty()) candidates.singleOrNull() else candidates.minByOrNull {
+                if (duration > 0 && it.duration > 0) kotlin.math.abs(duration - it.duration) else Long.MAX_VALUE
+            }
+            matched?.let(::buildMediaItem) ?: return original
+        }
+        return local.buildUpon().setMediaMetadata(local.mediaMetadata.buildUpon().setExtras(
+            Bundle(local.mediaMetadata.extras ?: Bundle()).apply {
+                putString("preferred_local_video_id", videoId)
+                putBundle("preferred_local_stream_metadata", originalMetadata.toBundle())
+            }
+        ).build()).build()
+    }
+
+    private fun matchText(value: String): String =
+        java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC).lowercase()
+            .filter { it.isLetterOrDigit() }
+
+    private fun matchAudioTitle(title: String): String = matchText(title.replace(
+        Regex("""(?i)\s*[\[(（【]\s*(?:official\s*(?:music video|audio|video)|music video|lyrics?|mv|公式mv)\s*[\])）】]\s*$"""), ""))
+
+    private fun matchAudioArtist(artist: String): String {
+        val clean = artist.replace(Regex("(?i)\\s*(-\\s*topic|vevo)\\s*$"), "").trim()
+        return if (clean.equals("Unknown Artist", ignoreCase = true)) "" else matchText(clean)
+    }
+
+    private fun refreshQueuedSources() {
+        val c = controller ?: return
+        for (index in 0 until c.mediaItemCount) {
+            if (index == c.currentMediaItemIndex) continue
+            val item = c.getMediaItemAt(index)
+            val replacement = applyLocalPreference(item)
+            if (replacement.localConfiguration?.uri != item.localConfiguration?.uri) {
+                c.replaceMediaItem(index, replacement)
+            }
         }
     }
 
     override fun play(tracks: skip.lib.Array<Track>, startingAt: Int) {
         val c = controller ?: return
-        val items = preferredPlaylistItems(tracks.mapNotNull { itemFor(it) })
+        val items = tracks.mapNotNull { itemFor(it) }
         if (items.isEmpty()) return
         currentContextSongs = items
-        val mediaItems = items.map { if (it.format == "YT_STREAM") buildQueuedStreamMediaItem(it) else buildMediaItem(it) }
+        val mediaItems = items.map(::buildQueueItem)
         c.setMediaItems(mediaItems, startingAt.coerceIn(0, mediaItems.size - 1), 0)
         c.prepare()
         c.shuffleModeEnabled = false
@@ -1066,10 +1163,10 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         // Queue-shuffle style: randomize the queue itself once, then play it
         // sequentially (the player's own shuffle stays off so the visible
         // queue order is the play order).
-        val items = preferredPlaylistItems(tracks.mapNotNull { itemFor(it) }).shuffled()
+        val items = tracks.mapNotNull { itemFor(it) }.shuffled()
         if (items.isEmpty()) return
         currentContextSongs = items
-        val mediaItems = items.map { if (it.format == "YT_STREAM") buildQueuedStreamMediaItem(it) else buildMediaItem(it) }
+        val mediaItems = items.map(::buildQueueItem)
         c.setMediaItems(mediaItems, 0, 0)
         c.prepare()
         c.shuffleModeEnabled = false
@@ -1078,10 +1175,24 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
 
     override fun togglePlay() {
         val c = controller ?: return
-        if (c.isPlaying) c.pause() else c.play()
+        if (c.isPlaying) c.pause() else play()
     }
 
-    override fun play() { controller?.play() }
+    override fun play() {
+        val c = controller ?: return
+        if (c.playbackState == Player.STATE_IDLE) {
+            val index = c.currentMediaItemIndex
+            c.currentMediaItem?.let { item ->
+                val replacement = applyLocalPreference(item)
+                if (replacement.localConfiguration?.uri != item.localConfiguration?.uri) {
+                    val position = c.currentPosition
+                    c.replaceMediaItem(index, replacement)
+                    if (position > 0) c.seekTo(index, position)
+                }
+            }
+        }
+        c.play()
+    }
     override fun pause() { controller?.pause() }
     override fun next() { controller?.seekToNext() }
     override fun previous() { controller?.seekToPrevious() }
@@ -2186,6 +2297,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     override fun setPreferLocalPlaylistAudio(enabled: Boolean) {
         context.getSharedPreferences("BitPerfectPrefs", Context.MODE_PRIVATE).edit()
             .putBoolean("prefer_local_playlist_audio", enabled).apply()
+        mainHandler.post { refreshQueuedSources() }
     }
 
     override fun setGaplessPreferred(enabled: Boolean) {
@@ -2533,8 +2645,8 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         // enforcement) and the pinned URL then fails with HTTP 403 mid-stream.
         // With ytstream://, AudioPlaybackService's ResolvingDataSource resolves a
         // fresh URL on every (re)open, so playback survives server-side revokes.
-        return MediaItem.Builder().setUri("ytstream:///${result.videoId}").setMediaId("YT_STREAM")
-            .setMediaMetadata(meta.build()).build()
+        return applyLocalPreference(MediaItem.Builder().setUri("ytstream:///${result.videoId}").setMediaId("YT_STREAM")
+            .setMediaMetadata(meta.build()).build())
     }
 
     fun buildQueuedStreamMediaItem(song: MusicItem): MediaItem {
@@ -2550,11 +2662,11 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                 putLong("duration", song.duration)
             })
         if (song.albumArtUri != null) metadata.setArtworkUri(song.albumArtUri)
-        return MediaItem.Builder()
+        return applyLocalPreference(MediaItem.Builder()
             .setUri("ytstream:///$videoId")
             .setMediaId("YT_STREAM")
             .setMediaMetadata(metadata.build())
-            .build()
+            .build())
     }
 
     private fun detectLocalFormat(uri: Uri, ext: String): String {
