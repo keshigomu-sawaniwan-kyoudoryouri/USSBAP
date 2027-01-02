@@ -4,6 +4,8 @@
 
 **[最新版の署名付き APK を入手](https://github.com/keshigomu-sawaniwan-kyoudoryouri/USSBAP/releases/latest)** · [iPhone・iPad 版](https://github.com/keshigomu-sawaniwan-kyoudoryouri/iOS-USSBAP)
 
+[☕ Ko-fiで開発を応援](https://ko-fi.com/ussbapsupport) · [XでUSSBAPを紹介する](https://twitter.com/intent/tweet?text=USSBAP%E3%81%A7%E9%9F%B3%E6%A5%BD%E3%82%92%E8%81%B4%E3%81%84%E3%81%A6%E3%81%84%E3%81%BE%E3%81%99%E3%80%82%E7%AB%AF%E6%9C%AB%E5%86%85%E3%81%AE%E6%9B%B2%E3%81%A8YouTube%20Music%E3%82%92%E3%81%B2%E3%81%A8%E3%81%A4%E3%81%AE%E3%82%AD%E3%83%A5%E3%83%BC%E3%81%A7%E5%86%8D%E7%94%9F%E3%81%A7%E3%81%8D%E3%82%8BAndroid%E3%83%97%E3%83%AC%E3%83%BC%E3%83%A4%E3%83%BC%E3%81%A7%E3%81%99%E3%80%82&url=https%3A%2F%2Fgithub.com%2Fkeshigomu-sawaniwan-kyoudoryouri%2FUSSBAP%2Freleases%2Flatest)
+
 ## はじめる
 
 v1.8.13 以降は Android 10 以降の arm64 端末向けです。v1.8.12 までのAPKは Android 14 以降向けです。GitHub Releases の Assets から `app-release.apk` をダウンロードしてインストールします。
