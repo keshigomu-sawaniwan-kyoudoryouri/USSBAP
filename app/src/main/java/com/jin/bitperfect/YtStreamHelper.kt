@@ -152,16 +152,7 @@ object YtStreamHelper {
         // Feed the stored session into the InnerTube discovery module so that
         // account-based recommendations can reuse the same login as yt-dlp.
         syncInnerTubeSession()
-        // Warm the bundled yt-dlp once so the compatibility fallback does not
-        // pay the full import cost on the first restricted video.
-        Thread {
-            runCatching { Python.getInstance().getModule("yt_dlp") }
-        }.apply {
-            name = "YtDlpWarmup"
-            isDaemon = true
-            priority = Thread.MIN_PRIORITY
-            start()
-        }
+
     }
 
     fun setCookies(context: Context, value: String) { cookies = value; cookieMap = parseCookies(value); getEncryptedPrefs(context).edit().putString("yt_cookies", value).apply(); syncInnerTubeSession() }
@@ -322,9 +313,15 @@ object YtStreamHelper {
             enrichMetadata = enrichMetadata)
     }
 
+    internal fun initializePython(context: Context) {
+        // The library's synchronized init performs the Android bootstrap once.
+        dev.ffmpegkit_maintained.ytdlp.YtDlp.init(context.applicationContext)
+    }
+
     private fun fetchViaYtDlp(videoId: String, onSuccess: (YtAudioResult) -> Unit, onFallback: (String) -> Unit) {
         try {
-            val cookieFile = if (::appContext.isInitialized) writeCookieFile(appContext) else null
+            initializePython(appContext)
+            val cookieFile = writeCookieFile(appContext)
             val cookieOpt = cookieFile?.let { "'cookiefile': '${it.absolutePath.replace("\\", "/")}', " } ?: ""
 
             fun runYtDlp(useUpdate: Boolean): String {

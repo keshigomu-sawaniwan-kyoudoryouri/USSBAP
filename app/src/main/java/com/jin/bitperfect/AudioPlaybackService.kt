@@ -147,6 +147,7 @@ class AudioPlaybackService : MediaSessionService() {
         PcmSpec(44100, 16, 2)
     }
 
+    private var dauProcessor: TemporalDauAudioProcessor? = null
     private var exoPlayer: ExoPlayer? = null
     private var ownsExoTransport = false
     private var mediaSession: MediaSession? = null
@@ -188,7 +189,7 @@ class AudioPlaybackService : MediaSessionService() {
         DauControl.userEnabled.set(prefs.getBoolean("stream_dau_enabled", true))
         DauControl.strength = prefs.getInt("stream_dau_strength", 68) / 100f
         DauControl.modelVersion = prefs.getInt("stream_dau_model", DauControl.MODEL_V2).coerceIn(DauControl.MODEL_V1, DauControl.MODEL_V2)
-        val dauProcessor = TemporalDauAudioProcessor(applicationContext)
+        val dauProcessor = TemporalDauAudioProcessor(applicationContext).also { this.dauProcessor = it }
 
         val factory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
@@ -436,7 +437,6 @@ class AudioPlaybackService : MediaSessionService() {
             restoredQueuePending = true
             basePlayer.setMediaItems(snapshot.items, snapshot.index, snapshot.positionMs)
         }
-        mainHandler.postDelayed(queueTicker, 5_000)
     }
 
     private fun configurePlaybackItem(m: MediaItem?, startPositionMs: Long = 0L) {
@@ -530,10 +530,24 @@ class AudioPlaybackService : MediaSessionService() {
     private val queueSaveRunnable = Runnable { saveQueue() }
     private val queueTicker = object : Runnable {
         override fun run() {
+            if (mediaSession?.player?.isPlaying != true) return
             saveQueue()
             mainHandler.postDelayed(this, 5_000)
         }
     }
+
+    private fun updateQueueTicker(playing: Boolean) {
+        if (playing) {
+            if (!mainHandler.hasCallbacks(queueTicker)) mainHandler.postDelayed(queueTicker, 5_000)
+        } else {
+            mainHandler.removeCallbacks(queueTicker)
+            scheduleQueueSave()
+        }
+    }
+
+    private var savedQueueTimeline: androidx.media3.common.Timeline? = null
+    private var savedQueueStart = -1
+    private var savedQueueEntries = emptyList<MediaItem>()
 
     private fun saveQueue() {
         val player = mediaSession?.player ?: return
@@ -551,8 +565,14 @@ class AudioPlaybackService : MediaSessionService() {
                     .putString("uri:$album", uri.toString()).putLong("position:$album", position).apply()
             }
         }
+        val timeline = player.currentTimeline
+        if (savedQueueTimeline !== timeline || savedQueueStart != start) {
+            savedQueueTimeline = timeline
+            savedQueueStart = start
+            savedQueueEntries = (start until minOf(count, start + 400)).map(player::getMediaItemAt)
+        }
         val snapshot = PlaybackQueueStore.Snapshot(
-            (start until minOf(count, start + 400)).map(player::getMediaItemAt),
+            savedQueueEntries,
             index - start,
             player.currentPosition.coerceAtLeast(0),
         )
@@ -562,6 +582,7 @@ class AudioPlaybackService : MediaSessionService() {
     }
 
     private fun scheduleQueueSave() {
+        if (queueFileWorker.isShutdown) return
         mainHandler.removeCallbacks(queueSaveRunnable)
         mainHandler.postDelayed(queueSaveRunnable, 200)
     }
@@ -612,6 +633,7 @@ class AudioPlaybackService : MediaSessionService() {
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 mainIsPlaying = isPlaying
+                if (currentBackend != PlaybackBackend.FFMPEG) updateQueueTicker(isPlaying)
                 if (isPlaying) {
                     recordPlayback(p)
                     mediaSession?.player?.let(::requestStandardAudioFocus)
@@ -797,6 +819,7 @@ class AudioPlaybackService : MediaSessionService() {
             val player = mediaSession?.player
             val capturedState = forcedState ?: player?.playbackState ?: Player.STATE_IDLE
             val capturedPlaying = forcedIsPlaying ?: (player?.isPlaying ?: false)
+            if (currentBackend == PlaybackBackend.FFMPEG) updateQueueTicker(capturedPlaying)
             if (capturedPlaying && player != null) {
                 recordPlayback(player)
                 if (currentBackend == PlaybackBackend.FFMPEG && ownsExoTransport) requestStandardAudioFocus(player)
@@ -1423,5 +1446,5 @@ class AudioPlaybackService : MediaSessionService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
-    override fun onDestroy() { UsbOutputPreferences.resumeOnSystemOutput = null; mainHandler.removeCallbacks(queueTicker); mainHandler.removeCallbacks(queueSaveRunnable); saveQueue(); queueFileWorker.shutdown(); PlaybackSleepTimer.set(0); PlaybackSleepTimer.pausePlayback = null; stopHighResAnalyzer(); systemAudioManager.unregisterAudioDeviceCallback(usbAudioCallback); DauControl.streamingActive.set(false); streamingDsp.release(); StreamingDspRuntime.controller=null; stopBypass(); exoPlayer?.release(); mediaSession?.release(); super.onDestroy() }
+    override fun onDestroy() { UsbOutputPreferences.resumeOnSystemOutput = null; mainHandler.removeCallbacks(queueTicker); mainHandler.removeCallbacks(queueSaveRunnable); saveQueue(); queueFileWorker.shutdown(); PlaybackSleepTimer.set(0); PlaybackSleepTimer.pausePlayback = null; stopHighResAnalyzer(); systemAudioManager.unregisterAudioDeviceCallback(usbAudioCallback); DauControl.streamingActive.set(false); streamingDsp.release(); StreamingDspRuntime.controller=null; stopBypass(); exoPlayer?.release(); dauProcessor?.release(); mediaSession?.release(); super.onDestroy() }
 }

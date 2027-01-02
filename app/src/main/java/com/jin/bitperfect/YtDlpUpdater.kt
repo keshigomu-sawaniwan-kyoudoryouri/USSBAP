@@ -32,6 +32,7 @@ object YtDlpUpdater {
         val app = context.applicationContext
         executor.execute {
             try {
+                YtStreamHelper.initializePython(app)
                 val wheel = fetchLatestWheel()
                 val current = currentVersion(app)
                 if (current != null && compareVersions(wheel.version, current) <= 0) {
@@ -57,6 +58,7 @@ object YtDlpUpdater {
 
     private fun clearPythonModules() {
         try {
+            if (!Python.isStarted()) return
             val globals = Python.getInstance().getModule("builtins")?.callAttr("dict")
             val code = """
 import sys
@@ -84,6 +86,7 @@ result = ''
         val bundled = File(app.filesDir, "chaquopy/AssetFinder/requirements/yt_dlp/version.py")
         versionFromFile(bundled)?.let { return it }
         return try {
+            YtStreamHelper.initializePython(app)
             Python.getInstance().getModule("yt_dlp.version")
                 ?.get("__version__")
                 ?.toString()

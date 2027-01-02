@@ -19,8 +19,8 @@ android {
         applicationId = "com.jin.bitperfect"
         minSdk = 29
         targetSdk = 35
-        versionCode = 35
-        versionName = "1.8.15"
+        versionCode = 36
+        versionName = "1.8.16"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -63,7 +63,9 @@ android {
             resValue("string", "app_name", "Debug")
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
         }
     }
@@ -74,10 +76,24 @@ android {
     }
     packaging {
         resources.excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+        // Rhino's Java SE ScriptEngine adapter is not available on Android.
+        // NewPipe calls Rhino directly, independently of that ServiceLoader entry.
+        resources.excludes += "META-INF/services/javax.script.ScriptEngineFactory"
         // HTP DSP must mmap its architecture-specific Skel library from a real
         // filesystem path; it cannot load that binary directly from base.apk.
         jniLibs.useLegacyPackaging = true
     }
+}
+
+// Skip publishes editor previews and its test harness as transitive dependencies.
+configurations.matching {
+    it.name == "releaseCompileClasspath" || it.name == "releaseRuntimeClasspath"
+}.configureEach {
+    exclude(group = "androidx.compose.ui", module = "ui-tooling")
+    exclude(group = "androidx.test", module = "runner")
+    exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-test")
+    exclude(group = "org.jetbrains.kotlin", module = "kotlin-test-junit")
+    exclude(group = "com.google.testparameterinjector", module = "test-parameter-injector")
 }
 
 dependencies {

@@ -9,7 +9,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
-import dev.ffmpegkit_maintained.ytdlp.YtDlp
 import org.schabi.newpipe.extractor.NewPipe
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -104,7 +103,7 @@ class MainActivity : ComponentActivity() {
         }, androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
         initYouTubeStack()
         registerPlayerBridge(bridge)
-        ArtworkCacheShared = USSBAPArtworkCache(this)
+        ArtworkCacheShared = USSBAPArtworkCache(applicationContext)
         USSBAPPlayerBridge.checkUpdatesHandler = checkUpdatesFromSettings
         USSBAPPlayerBridge.folderPickerHandler = { addMusicLauncher.launch(null) }
         USSBAPPlayerBridge.exportBackupHandler = { exportBackupLauncher.launch("USSBAP-backup.json") }
@@ -127,17 +126,12 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) appUpdates.check(manual = false)
     }
 
-    /** NewPipe/yt-dlp/stream-cache bootstrap, mirroring the previous host. */
+    /** NewPipe and stream-cache bootstrap, mirroring the previous host. */
     private fun initYouTubeStack() {
         try {
             YtStreamHelper.init(this)
         } catch (e: Exception) {
             AppLogger.w("UI", "YtStreamHelper.init failed", e)
-        }
-        try {
-            YtDlp.init(applicationContext)
-        } catch (e: Exception) {
-            AppLogger.w("UI", "YtDlp init failed", e)
         }
         try {
             val loc = if (Build.VERSION.SDK_INT >= 24) resources.configuration.locales[0]
@@ -163,12 +157,18 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         appUpdates.resumePendingDownload()
+        bridge.startTicker()
         bridge.onUsbStateChanged()
         bridge.attach(this) {
             playbackConnected = true
             bridge.pushPlayerState(force = true)
             playPendingShortcut()
         }
+    }
+
+    override fun onStop() {
+        bridge.stopTicker()
+        super.onStop()
     }
 
     override fun onDestroy() {

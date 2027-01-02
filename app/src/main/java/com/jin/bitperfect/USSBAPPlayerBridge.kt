@@ -243,7 +243,6 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
                 val c = future.get()
                 controller = c
                 c.addListener(playerListener)
-                startTicker()
                 refreshQueuedSources()
                 pushOutputInfo()
                 pushUSBPreference()
@@ -293,7 +292,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         override fun onEvents(player: Player, events: Player.Events) { pushPlayerState() }
     }
 
-    private fun startTicker() {
+    fun startTicker() {
         if (positionTicker != null) return
         val runnable = object : Runnable {
             override fun run() {
@@ -306,7 +305,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
         mainHandler.postDelayed(runnable, 500)
     }
 
-    private fun stopTicker() {
+    fun stopTicker() {
         positionTicker?.let { mainHandler.removeCallbacks(it) }
         positionTicker = null
     }
@@ -398,10 +397,10 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
     }
 
     /** Probe every local file, one at a time, after the library loads. */
-    private fun probeAllTrackSpecs() {
+    private fun probeAllTrackSpecs(items: List<MusicItem>? = null) {
         bgExecutor.execute {
             try {
-                db.loadAll().forEach { probeTrackSpec(it) }
+                (items ?: db.loadAll()).forEach { probeTrackSpec(it) }
             } catch (t: Throwable) {
                 AppLogger.w("BRIDGE", "spec probe failed", t)
             }
@@ -734,7 +733,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             // Warm the artwork disk cache off the main thread so list rows
             // never decode covers from FLAC files while scrolling.
             (ArtworkCacheShared as? com.jin.bitperfect.USSBAPArtworkCache)?.let { cache ->
-                cache.prefetch(db.loadAll().take(160).map { it.contentUri })
+                cache.prefetch(local.take(160).map { it.contentUri })
             }
             // Secure downloads keep a CDN thumbnail; fetch it once so the
             // playback screen can decode it locally.
@@ -745,7 +744,7 @@ class USSBAPPlayerBridge private constructor(private val context: Context) : Pla
             }
             // Fill in sample rate / bit depth / bitrate for every local file
             // so the SIGNAL DECK verdict turns from UNKNOWN into a real one.
-            probeAllTrackSpecs()
+            probeAllTrackSpecs(local)
         }
     }
 
